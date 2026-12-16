@@ -17,7 +17,12 @@
 
 ## 快速开始
 
-1. **安装 Rex Projects。** 在 macOS 15 或更新系统上，从 [GitHub Releases](https://github.com/ZQiannnn/rex-projects/releases) 下载并打开 DMG，将 Rex Projects 拖入「应用程序」。Apple Silicon 选 `arm64`，Intel 选 `x86_64`。安装包使用临时签名，未经 Apple 公证。
+1. **安装 Rex Projects。** 在 macOS 15 或更新系统上，从 [GitHub Releases](https://github.com/ZQiannnn/rex-projects/releases) 下载并打开 DMG，将 Rex Projects 拖入「应用程序」。Apple Silicon 选 `arm64`，Intel 选 `x86_64`。如需在本机重新签名，确认安装包来源可信后，退出应用并在终端执行以下命令。
+
+   ```sh
+   codesign --force --sign - "/Applications/Rex Projects.app"
+   ```
+
 2. **首次打开。** Mac 上只需安装 Rex Projects。若提示初始化终端服务，在「设置 → 通用」按提示联网完成即可。
 3. **打开第一个项目。** 按 ⌘O 或把文件夹拖进侧栏。点击项目进入登录式 zsh，沿用你的提示符、环境和已有别名。Git 用于发现 Worktree。Ghostty、字体和 AI Route 的专用 Python 已随应用提供。
 4. **按需启用 Agent。** 在执行命令的 Mac 安装 Claude Code、Codex 或 Pi，使用原生账号或配置 API 供应商。Pi 还需要 Node.js。按 ⌘, 打开「通用」检查组件、选择语言和设置登录时启动。终端可以独立使用。

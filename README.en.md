@@ -17,7 +17,12 @@
 
 ## Quick start
 
-1. **Install Rex Projects.** On macOS 15 or later, download the DMG for Apple Silicon (`arm64`) or Intel (`x86_64`) from [GitHub Releases](https://github.com/ZQiannnn/rex-projects/releases). Drag Rex Projects to Applications. The app is ad hoc signed and has no Apple notarization.
+1. **Install Rex Projects.** On macOS 15 or later, download the DMG for Apple Silicon (`arm64`) or Intel (`x86_64`) from [GitHub Releases](https://github.com/ZQiannnn/rex-projects/releases). Drag Rex Projects to Applications. If you need to re-sign the app locally, verify that you trust the download, quit the app and run the following command in Terminal.
+
+   ```sh
+   codesign --force --sign - "/Applications/Rex Projects.app"
+   ```
+
 2. **Open the app.** Rex Projects is the only app you need on your Mac. If prompted, complete the one-time terminal setup in Settings → General while online.
 3. **Open your first project.** Press ⌘O or drop a folder into the sidebar. Click it to open a login zsh with your own prompt, environment and aliases. Git enables worktree discovery. The app includes Ghostty, its font and a private Python runtime for AI Route.
 4. **Add agents as needed.** Install Claude Code, Codex or Pi on the Mac that will run the command. Use a native account or configure an API provider. Pi also requires Node.js. Press ⌘, to check installed tools, change languages or enable launch at login in General. The terminal works without agents.
