@@ -124,10 +124,6 @@ Rex Server 持有终端进程。重新连接时先回放终端画面，再切到
 - **其他 Mac** 在 Rex Projects 的「主机与配对」中填入主机名和原 Mac 显示的 HTTPS 地址，点「添加并连接」。可以依次添加多台 Mac。
 - **iPhone** 打开 Rex，选择 **Add Host**，扫描原 Mac 上的二维码，选中要继续的会话。
 
-## 本地数据
-
-在「设置 → 通用 → 打开数据目录」可查看 `~/Library/Application Support/Rex Projects/`。配置和备份可能包含 API 密钥与控制器凭据，请勿公开分享。
-
 ## 许可证
 
 原创代码采用 [MIT](LICENSE)。[第三方声明](THIRD_PARTY.md)列出依赖及各自许可。Rex Projects 与 Rex 官方独立，第三方软件、服务和商标仍归各自权利人所有。

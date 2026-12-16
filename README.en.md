@@ -124,10 +124,6 @@ On the Mac running the task, open **Settings → Hosts** and click **Enable and 
 - **Other Macs** — In Rex Projects, open **Settings → Hosts**. Enter a host name and the HTTPS address shown on the original Mac, then click **Add and Connect**. Repeat for each Mac you want to access.
 - **iPhone** — Open Rex, choose **Add Host**, scan the QR code on the original Mac and select your session.
 
-## Local data
-
-Open **Settings → General → Open Data Folder** to view `~/Library/Application Support/Rex Projects/`. Settings and backups may contain API keys and controller credentials. Keep them private.
-
 ## License
 
 Original code is available under [MIT](LICENSE). See [third-party notices](THIRD_PARTY.md) for dependency terms. Rex Projects is independent of the official Rex team. Third-party software, services and trademarks belong to their respective owners.
