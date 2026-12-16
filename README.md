@@ -1,27 +1,31 @@
 <div align="center">
   <img src="docs/images/icon.png" width="98" alt="Rex Projects">
   <h1>Rex Projects</h1>
-  <p><strong>把终端、Worktree 和 AI 会话放回各自的项目里。</strong></p>
+  <p><strong>Rex 进阶版 · 为 Claude Code 和 Codex 打造的 macOS 项目终端</strong></p>
   <p>简体中文 · <a href="README.en.md">English</a></p>
   <p>macOS 15+ · Apple Silicon / Intel · SwiftUI · Ghostty · MIT</p>
 </div>
 
+- **[订阅与 API 供应商自动切换](#ai-route)**　像 CC Switch 一样配置多家供应商。优先用官方订阅，额度不足时，新会话自动切到指定的 API 供应商。
+- **[订阅 IP 出口保护](#出口保护与沙箱)**　持续检查 Claude Code 和 Codex 访问官方服务的代理节点。发现异常就暂停会话，防止直连暴露公网 IP。
+- **[多设备联动](#多设备与-iphone)**　在 Mac 上启动任务，换到另一台 Mac 或 iPhone，接着用同一个终端。
+
 ![Rex Projects 首页，按项目展示 Claude、Codex 和 Pi 会话](docs/images/home-zh.png)
 
-昨天让 Codex 改键盘导航，今天只记得项目名？按 **⌘P**，输入 `atlas 键盘`。正在运行的任务可以直接切回，已经结束的对话可以在原目录按 ID 恢复。换到另一台 Mac，也可以连回仍在运行的终端。
-
-[快速开始](#快速开始) · [项目与会话](#项目与会话) · [终端和快捷键](#终端和快捷键) · [AI Route](#ai-route) · [出口保护与沙箱](#出口保护与沙箱) · [两台 Mac 与 iPhone](#两台-mac-与-iphone) · [构建与发布](#构建与发布)
+[快速开始](#快速开始) · [项目与会话](#项目与会话) · [终端和快捷键](#终端和快捷键) · [AI Route](#ai-route) · [出口保护与沙箱](#出口保护与沙箱) · [多设备与 iPhone](#多设备与-iphone)
 
 ## 快速开始
 
-1. **安装 Rex Projects。** 在 macOS 15 或更新系统上，从 [GitHub Releases](https://github.com/ZQiannnn/rex-projects/releases) 选择与 Mac 匹配的 DMG。Apple Silicon 选 `arm64`，Intel 选 `x86_64`。将应用拖入“应用程序”。如果还没有发布版本，可[从源码构建](#构建与发布)。自动构建使用临时签名，未经 Apple 公证。
-2. **无需另装 Rex 桌面端。** 已有可用 Rex Server 或使用内置服务的自用版时，直接打开项目。新 Mac 首次运行标签版时，在「设置 → 通用」点击「安装终端服务」。应用从 [Rex 官方](https://www.superlogical.com/rex/download)下载约 81 MB 的 macOS 镜像，校验 SHA-256、厂商签名和架构后只安装 Server。首次下载需要联网，后续启动直接复用。
+1. **安装 Rex Projects。** 在 macOS 15 或更新系统上，从 [GitHub Releases](https://github.com/ZQiannnn/rex-projects/releases) 下载并打开 DMG，将 Rex Projects 拖入「应用程序」。Apple Silicon 选 `arm64`，Intel 选 `x86_64`。安装包使用临时签名，未经 Apple 公证。
+2. **首次打开。** Mac 上只需安装 Rex Projects。若提示初始化终端服务，在「设置 → 通用」按提示联网完成即可。
 3. **打开第一个项目。** 按 ⌘O 或把文件夹拖进侧栏。点击项目进入登录式 zsh，沿用你的提示符、环境和已有别名。Git 用于发现 Worktree。Ghostty、字体和 AI Route 的专用 Python 已随应用提供。
 4. **按需启用 Agent。** 在执行命令的 Mac 安装 Claude Code、Codex 或 Pi，使用原生账号或配置 API 供应商。Pi 还需要 Node.js。按 ⌘, 打开「通用」检查组件、选择语言和设置登录时启动。终端可以独立使用。
 
-> 截图来自应用的实际界面。项目名、任务、终端输出、节点和额度均为演示数据。
+> 截图来自应用的实际界面。项目、会话、额度、代理节点和配对信息均为演示数据。
 
 ## 项目与会话
+
+昨天让 Codex 改键盘导航，今天只记得项目名？按 **⌘P**，输入 `atlas 键盘`。正在运行的任务可以直接切回，已经结束的对话可以在原目录按 ID 恢复。换到另一台 Mac，也可以连回仍在运行的终端。
 
 | 你想做的事 | 操作和结果 |
 | --- | --- |
@@ -95,111 +99,34 @@ Rex Server 持有终端进程。重新连接时先回放终端画面，再切到
 
 ## 出口保护与沙箱
 
-**AI Route 判断哪条 AI 服务策略链可信，macOS 沙箱限制这一整个会话能怎样联网。** 两者范围不同。普通终端、浏览器和其他独立应用不会被 Rex Projects 改写系统代理。受保护 Agent 派生的 Git、测试脚本和子 Shell 也会继承网络限制。
+**让 Claude Code 和 Codex 在整个会话中都通过你信任的代理节点访问官方服务。**
 
-### 接入 Clash 或 Mihomo
+比如你在用 Codex，Clash 自动切到了另一个节点。Rex Projects 检测到变化后会断开受保护的连接，暂停 Codex。原节点恢复并通过检查后，Codex 自动继续。中断的请求可能需要重试。
 
-1. 打开「设置 → AI 与出口 → 管理 Clash 控制器」。自动检测读取已知的本机配置位置，覆盖 Clash Verge Rev、Clash Party、ClashX、Mihomo、FlClash 等。检测到文件后仍需验证。应用不会扫描局域网端口或改写客户端规则。
-2. 手动配置通常只需控制器地址（如 `127.0.0.1:9090`）和密钥。支持本机、私网 IPv4 和 Tailscale 地址段，以及受支持的本机 Unix 控制套接字。HTTP 控制器只适合可信网络，HTTPS 会校验证书。
-3. **控制器负责检查，代理负责转发。** 两者须在同一台机器。程序优先读取 `mixed-port`，其次是 HTTP `port`。远端需允许局域网代理。仅 SOCKS 端口不够。若代理要求认证，另外填写代理用户名和密码。控制器密钥不能替代这组凭据。
-4. 「验证并保存」会检查规则并尝试一次到 `api.anthropic.com:443` 的 CONNECT。保存不改变当前出口。切换时再核对端口和完整节点链。支持保存多套配置。切换前建议先结束旧的受保护会话。
+<p align="center"><img src="docs/images/egress-zh.png" width="610" alt="出口保护窗口中，Clash Verge Rev 已启用，下方列出自动检测到的本机客户端"></p>
 
-通用 Clash API、Clearpath 和 Nikki 使用下面的会话沙箱。Clearpath 专用适配还会检查 helper、TUN 和混合端口。旧版 LumaRoute 兼容路径仅监看原生 Claude，不提供同等的会话隔离。未启用联动时不会自动套用该沙箱。
+1. 在「设置 → AI 与出口 → 管理 Clash 控制器」点「自动检测」并导入客户端。也可以手动填写 Clash 或 Mihomo 的控制器地址和密钥。
+2. 点「验证并保存」，再点「验证并切换」，核对节点后确认。
+3. 从项目的 **＋** 菜单新开 Claude Code 或 Codex。开启保护前已在运行的会话需要重新启动。
 
-### 从一次 cx 启动看数据流
+**沙箱防止意外直连。** Rex Projects 在会话启动前检查出口，运行中持续复查。即使代理掉线，macOS 网络沙箱也会阻止受保护的会话及其子进程绕过代理直连官方服务。浏览器和其他独立应用仍按原来的方式联网。
 
-```mermaid
-flowchart TD
-  A["cx → codex-auto"] --> B["AI Route 选择原生或供应商"]
-  B --> C{"控制器状态与可信链一致？"}
-  C -- 否 --> X["拒绝启动"]
-  C -- 是 --> D["沙箱外启动本次会话的回环代理"]
-  D --> E["sandbox-exec 内的 Codex 和子进程"]
-  E -->|HTTP CONNECT| F{"回环代理再次验证"}
-  F -- 失败 --> Z["拒绝本次隧道"]
-  F -- 通过 --> G{"显式直连的供应商主机和端口？"}
-  G -- 否 --> H["Clash HTTP 或混合端口 → 由客户端规则分流"]
-  G -- 是 --> I["系统路由 → 指定 HTTPS 端点"]
-  W["运行中持续检查"] -->|失配| J["断开已跟踪连接并暂停主进程"]
-```
+保护依据是 Clash 报告的代理路径和节点。同一节点背后的公网 IP 仍可能变化。
 
-**第一步，验证策略。** [策略检查](Route/mihomo_guard.py)读取 `/configs`、`/rules`、`/proxies` 和 `/connections`。控制器须处于 Rule 模式。程序只针对 `api.anthropic.com`、`api.openai.com`、`chatgpt.com` 检查可识别的规则是否指向同一策略组，不要求 GitHub 或所有开发域名走 AI 节点。
+## 多设备与 iPhone
 
-- 支持显式域名、后缀、关键词和已识别的 `category-ai-!cn` 规则集。规则集路径还会查询 `/providers/rules` 确认已加载。只靠兜底 MATCH 无法通过验证。
-- 沿 Selector、URLTest、Fallback 的当前选择逐层找到具体节点。保存的是完整链，例如 `AI → Region → Node A`。换到同组的 Node B 也会触发失配。DIRECT、REJECT 和无法确定单一节点的链无法通过。
-- 对控制器能识别到的上述 AI 活跃连接，核对实际连接链。远程通用控制器按本机源 IP 筛选。**检查依赖控制器报告**，不逐条模拟整个规则引擎，不独立测量公网 IP，也不能证明规则集包含每一个域名。
+**在 Mac 上启动任务，换一台 Mac 或拿起 iPhone 就能接着用。** 文件和任务留在原来的 Mac 上。保持这台 Mac 联网且不休眠，就能从其他设备连回正在运行的会话。
 
-**第二步，限制进程。** [会话代理](Route/clearpath_gate.py)在沙箱外监听 `127.0.0.1` 随机端口。[启动器](Route/session_tools.py)把大小写 HTTP、HTTPS 和 ALL_PROXY 变量指向它，再通过 `sandbox-exec` 启动 CLI。配置默认允许其他操作，拒绝直接向 IP 建立出站连接，再按规则开放本机 TCP。忽略代理变量的程序可能联网失败。该规则不限制文件读写，也不对整台 Mac 生效。
+<p align="center"><img src="docs/images/devices-zh.png" width="690" alt="主机与配对设置中的示例二维码、HTTPS 地址和添加另一台 Mac 的入口"></p>
 
-**第三步，逐次放行。** 新的 CONNECT 会先核对策略，再通过控制器同主机上的 HTTP 代理转发。TLS 由客户端和目标端点建立，Rex Projects 不解密 HTTPS 内容。普通开发流量仍按 Clash 自己的规则分流。上游故障时没有自动改走公网的后备通道。
+在运行任务的 Mac 上，打开「设置 → 主机与配对」，点「开启并登录」。所有设备使用同一个 Tailscale 账号。
 
-| 例外 | 实际边界 |
-| --- | --- |
-| 开发机回环 | 默认允许访问新启动的本机 TCP 服务，阻止常用代理端口和启动时已监听的大多数端口。识别出的本地数据库有例外。这只是启动时的快照。无法可靠读取时仅开放本次代理。用 `AI_ROUTE_LOOPBACK=0 codex-auto` 可对这次启动收紧到仅本次代理。 |
-| SSH 和 Git | 开发模式为 SSH、SCP、SFTP 及默认 Git SSH 提供经 CONNECT 的转发。原客户端仍处理身份和主机密钥。已有自定义 SSH 命令可能需要单独适配。 |
-| 供应商直连 | 仅为明确勾选的 HTTPS 主机和端口走系统路由，允许公网或私网。匹配范围是主机与端口，无法限定加密后的 URL 路径。同主机其他端口会被拒绝。上述三个官方目标不能设为直连，策略检查仍然执行。 |
-| 私网 MCP | 默认没有例外。可在权限 `0600` 的 `Route/local-endpoints.json` 指定 `mcp_url`，只接受固定 RFC 1918 IPv4、端口及 `/mcp` 的 HTTP GET/POST，每连接一个请求，仍经上游隧道。 |
-| 嵌套 Agent | 子进程通过会话标记、签名握手和进程祖先检查复用父代理。新增直连端点还要与当前供应商配置匹配。握手失败会拒绝启动。 |
+- **其他 Mac** 在 Rex Projects 的「主机与配对」中填入主机名和原 Mac 显示的 HTTPS 地址，点「添加并连接」。可以依次添加多台 Mac。
+- **iPhone** 打开 Rex，选择 **Add Host**，扫描原 Mac 上的二维码，选中要继续的会话。
 
-**第四步，持续监看。** [守护逻辑](Route/egress.py)目标每 0.5 秒复查一次，实际响应受控制器超时影响。失联或规则、节点不符时，守护进程会断开代理跟踪的连接，向受管主进程发送 `SIGSTOP`。原策略恢复并通过复查后发送 `SIGCONT`。它不会逐个暂停整棵子进程树，已断开的请求也可能需要重试。更换联动配置或关闭联动后请重新启动会话，已有进程的沙箱不会动态卸载。
+## 本地数据
 
-> **保护边界**　只覆盖经相应启动器新开的受管进程。它无法追溯接管旧终端、外部守护程序或其他应用，也不提供完整的恶意代码隔离。回环服务、已有进程间通信和检查间隔都需要纳入你的信任判断。
-
-## 两台 Mac 与 iPhone
-
-1. 两台 Mac 都安装 Rex Projects，按首次启动提示准备终端服务。在「主机与配对」为每台机器取不同的名称，开启 Tailscale，用同一账号登录。默认仅本人账号可连接，请核对面板显示的访问范围。
-2. 如提示未启用 HTTPS，在 [Tailscale DNS 设置](https://login.tailscale.com/admin/dns)确认 MagicDNS 和 HTTPS Certificates 已开启，再次点击「开启并登录」。等待证书签发后复制面板生成的 HTTPS 地址。
-3. 另一台 Mac 在「添加远程 Mac」填写主机名和该地址。需要双向访问就两边各添加一次。不要填网关 IP。iPhone 上的 Rex 可用同一账号扫描二维码，二维码只包含地址。手机展示 Rex 会话列表，桌面侧栏保留在 Mac 上。
-
-远程连接用 Rex 的 `cp` 读取对方项目清单，包含名称、绝对路径和隐藏项。终端通过 `forward` 转发远端 Unix 套接字。只连接自己的可信主机。远端清单不可读时只能展示现有会话。项目增删、Worktree 和 CLI 安装在对应 Mac 完成。双机及手机实连需在你的 Tailnet 上验证。
-
-## 数据、迁移和排查
-
-「通用 → 打开数据目录」指向 `~/Library/Application Support/Rex Projects/`。
-
-| 位置 | 内容 |
-| --- | --- |
-| `Server/Rex Server.app` | 首次按需安装的终端服务。与应用分开存放，更新应用时保留。 |
-| `catalog.json` | 项目路径、显示名、Worktree 与隐藏项 |
-| `Route/` | 路由、供应商、API 密钥与控制器凭据。敏感文件按当前用户可读写的本地文件保存，并非钥匙串加密。 |
-| `RouteState/`、`Backups/` | 出口守护记录、迁移前备份。备份可能包含密钥，请勿上传。 |
-| `~/Library/Caches/Rex Projects/claude/`、UserDefaults | Claude 额度缓存，以及独立保存的语言、外观和偏好 |
-
-首次使用会检查旧 AI Route 的 `~/.config/ai-route` 和 `~/.cache/ai-route`，迁移前先备份并为旧路径保留兼容链接。发现两套独立数据或意外链接时会停止，避免覆盖。不要同时启用新旧登录项。卸载前关闭「登录时启动」，如需断开远程访问也请关闭内置 Tailscale。
-
-- **简码没生效**　先在应用中新开项目终端。旧 shell 和外部终端不会被改写。安装在 `~/Applications` 时可选用 `zsh install-shortcuts.sh` 给外部终端添加 `cx`、`xr`、`xl`。迁移旧 AI Route 链接可先运行 `zsh link-commands.sh` 预览，确认后加 `--apply`。
-- **提示找不到 Server**　在「设置 → 通用」安装终端服务。首次安装需要访问官方镜像。校验失败时应用会停止安装，请检查网络、可用空间和应用版本。
-- **连接暂停**　先检查规则模式、策略组最终节点、代理端口和认证。恢复原链或确认新配置后重开会话。请勿在 Issue 上传凭据、完整配置或真实对话。
-
-## 构建与发布
-
-需要 Xcode 26 或包含 Swift 6.2+ 的兼容工具链、支持 2024 edition 的 Rust/Cargo、Git 和 Python 3。准备脚本按当前架构下载并校验独立 Python 3.12 和 Maple Mono。首次编译还会获取固定版本的 GhosttyKit 和 Cargo 依赖。
-
-```sh
-git clone https://github.com/ZQiannnn/rex-projects.git
-cd rex-projects
-bash .github/prepare-macos.sh
-source .build/deps/paths.env
-export REX_SIGN_IDENTITY=-
-./build.sh install
-open "$HOME/Applications/Rex Projects.app"
-```
-
-仅构建可运行 `./build.sh`，产物位于 `.build/`。需要固定本地签名时，取消 `REX_SIGN_IDENTITY`，运行一次 `zsh signing.sh init`。它会在登录钥匙串创建本地签名身份。自用构建可在有权使用本机 Server 的前提下设置 `REX_EMBED_SERVER=1`，脚本校验原厂签名。公开工作流禁用此选项。
-
-```sh
-./test.sh
-cargo test --manifest-path Bridge/Cargo.toml --locked --release
-zsh Tests/bundle.zsh
-zsh Tests/server-install.zsh
-(cd Route && python3 -B -m unittest discover)
-./test.sh --rex
-python3 -B Tests/pi_sync.py ".build/Rex Projects.app"
-```
-
-最后两项分别需要本机 Rex Server 和 Pi。集成测试使用独立测试套接字、临时目录与模拟模型接口。部分测试需要 macOS 允许本地监听、进程查询和 `sandbox-exec`。
-
-[Release 工作流](.github/workflows/release.yml)仅由版本标签触发，格式为 `v主版本.次版本.修订号`。普通推送不会发版。两个架构在各自的 [GitHub macOS 运行器](https://docs.github.com/en/actions/reference/runners/github-hosted-runners)上以 Release 模式编译 Swift 和 Rust，检查应用签名、架构及运行环境，分别打包 DMG。两边都通过后再创建 GitHub Release，附上两份 DMG 和 `SHA256SUMS`。
+在「设置 → 通用 → 打开数据目录」可查看 `~/Library/Application Support/Rex Projects/`。配置和备份可能包含 API 密钥与控制器凭据，请勿公开分享。
 
 ## 许可证
 
