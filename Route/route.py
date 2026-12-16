@@ -8,6 +8,7 @@ import math
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -291,7 +292,7 @@ def claude_account():
 def record_claude(data, now=None):
     now = time.time() if now is None else now
     if any(os.environ.get(key) for key in ("ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "AI_ROUTE_PROVIDER")):
-        return
+        return []
     rates = data.get("rate_limits") or {}
     windows = []
     for key, label in (("five_hour", "5h"), ("seven_day", "7d")):
@@ -299,10 +300,12 @@ def record_claude(data, now=None):
         value = window(label, item.get("used_percentage"), item.get("resets_at"))
         if value and value["resets_at"] > now:
             windows.append(value)
+    if not windows:
+        return []
     account = claude_account()
     session = data.get("session_id")
-    if not windows or not account or not session:
-        return
+    if not account or not session:
+        return windows
     signature = hashlib.sha256(json.dumps({
         "windows": windows,
         "api_ms": (data.get("cost") or {}).get("total_api_duration_ms"),
@@ -313,8 +316,80 @@ def record_claude(data, now=None):
     previous = read_json(path, {})
     # Idle redraws must not make an old response look like a fresh reading.
     if previous.get("signature") == signature and previous.get("account") == account:
-        return
+        return windows
     write_json(path, {"account": account, "signature": signature, "updated_at": now, "windows": windows})
+    return windows
+
+
+def claude_user_settings():
+    path = ROOT / ".claude/settings.json"
+    return read_json(path) if path.exists() else {}
+
+
+def claude_session_args(args):
+    # Only override the interactive session. Explicit sources and project commands
+    # must stay under Claude's own settings precedence and workspace trust checks.
+    if os.environ.get("CLAUDE_CONFIG_DIR") or os.environ.get("CLAUDE_CODE_SIMPLE"):
+        return args
+    if any(arg.split("=", 1)[0] in ("--settings", "--setting-sources", "--bare", "--print", "-p",
+                                   "--version", "-v", "--help", "-h", "--bg") for arg in args):
+        return args
+    if args and args[0] in ("auth", "mcp", "plugin", "plugins", "doctor", "install", "update", "upgrade",
+                            "agents", "attach", "auto-mode", "gateway", "import", "logs", "purge", "respawn",
+                            "rm", "setup-token", "stop", "kill", "ultrareview", "accept-program"):
+        return args
+    cwd = Path.cwd()
+    for parent in (cwd, *cwd.parents):
+        for name in ("settings.local.json", "settings.json"):
+            path = parent / ".claude" / name
+            if path == ROOT / ".claude/settings.json" or not path.is_file():
+                continue
+            project = read_json(path)
+            if not isinstance(project, dict) or "statusLine" in project:
+                return args
+    user = claude_user_settings()
+    if not isinstance(user, dict):
+        return args
+    token = "default"
+    if "statusLine" in user:
+        line = user["statusLine"]
+        if not isinstance(line, dict) or line.get("type") != "command":
+            return args
+        command = line.get("command")
+        if not isinstance(command, str) or not command.strip() or "session-statusline" in command:
+            return args
+        # Keep the user's command (which may contain secrets) out of Claude's argv.
+        token = hashlib.sha256(command.encode()).hexdigest()
+    callback = shlex.join([sys.executable, "-E", "-s", "-B", str(Path(__file__).resolve()),
+                           "session-statusline", token])
+    override = {"statusLine": {"type": "command", "command": callback}}
+    return ["--settings", json.dumps(override), *args]
+
+
+def session_statusline(token):
+    raw = sys.stdin.buffer.read()
+    windows = []
+    model = "Claude"
+    try:
+        data = json.loads(raw)
+        model = (data.get("model") or {}).get("display_name") or model
+        windows = record_claude(data)
+    except (OSError, ValueError, TypeError, AttributeError):
+        # Even a failed quota write must not silence the user's status line.
+        pass
+    if token != "default":
+        user = claude_user_settings()
+        line = user.get("statusLine") if isinstance(user, dict) else None
+        command = line.get("command") if isinstance(line, dict) else None
+        if isinstance(command, str) and hashlib.sha256(command.encode()).hexdigest() == token:
+            return subprocess.run(["/bin/bash", "-c", command], input=raw).returncode
+    parts = [str(model)]
+    for w in windows:
+        remaining = f"{w['remaining']:g}%"
+        label = "剩余 " + remaining if os.environ.get("LANG", "").startswith("zh") else remaining + " left"
+        parts.append(f"{w['name']} {label}")
+    print(" · ".join(parts))
+    return 0
 
 
 def claude_snapshot():
@@ -582,7 +657,8 @@ def main():
         agent = sys.argv[1].split("-")[1]
         import egress
         try:
-            egress.launch(native_binary(agent), sys.argv[2:], agent=agent)
+            args = claude_session_args(sys.argv[2:]) if agent == "claude" else sys.argv[2:]
+            egress.launch(native_binary(agent), args, agent=agent)
         except (OSError, ValueError, KeyError) as exc:
             print(f"[{agent} 出口保护] 无法启动：{exc}", file=sys.stderr)
             return 2
@@ -661,6 +737,8 @@ def main():
 
 if __name__ == "__main__":
     try:
+        if len(sys.argv) == 3 and sys.argv[1] == "session-statusline":
+            sys.exit(session_statusline(sys.argv[2]))
         backup = storage.prepare(ROOT)
         if sys.argv[1:] == ["storage"]:
             print(json.dumps({"config": str(storage.config(ROOT)), "state": str(storage.state(ROOT)),

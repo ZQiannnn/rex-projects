@@ -95,7 +95,9 @@ The bottom bar and menu bar share local settings. Choose modes, providers and mo
 | Native | Use the CLI’s own credentials on the execution host. |
 | API | Use the selected provider for that agent. Requires a compatible endpoint and key. API charges may apply. |
 
-**Usage data.** Codex usage comes from recent local session logs. Claude needs its statusLine to pass usage information to `ai-route statusline` or `record-claude`. Missing data is shown explicitly. Refreshing does not send a prompt. The app leaves existing statusLine configuration in your hands.
+**Subscription usage.** Codex usage comes from recent local session logs. For Claude Code, start a native subscription session with the built-in `cc`, `fcc` or `cr`. No manual statusLine setup is needed. After the first response, Rex Projects shows the remaining five-hour and seven-day allowances when Claude Code reports them. Refresh only reads local data.
+
+If you have no status line, the current session shows the model and remaining quota. An existing user-level status line keeps its own output. Rex Projects leaves your settings files untouched. Project-specific status lines, explicit `--settings` and custom `CLAUDE_CONFIG_DIR` take precedence and may prevent automatic usage updates.
 
 **Providers.** In Settings → AI & Egress, add a Messages endpoint for Claude, a Responses endpoint for Codex or both with a shared key and separate models. Leave the key blank when editing to keep the current one. ⌘S saves and ⌘[ goes back. Selecting a provider leaves your routing mode unchanged.
 

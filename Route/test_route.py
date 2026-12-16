@@ -4,9 +4,11 @@ import io
 import json
 import os
 from pathlib import Path
+import shlex
 import tempfile
 import subprocess
 import sys
+import time
 import unittest
 from unittest.mock import patch
 
@@ -127,6 +129,84 @@ class RouteTests(RouteFixture):
         route.write_json(self.root / ".claude/plugins/claude-hud/config.json", {"display": {"showUsage": True}})
         with patch.object(route.sys, "stdin", io.StringIO(json.dumps({"model": {"display_name": "Claude"}}))), patch.object(route.subprocess, "run", side_effect=AssertionError("must not run unsafe HUD")), contextlib.redirect_stdout(io.StringIO()):
             route.render_statusline()
+
+
+class ClaudeStatusLineTests(RouteFixture):
+    def setUp(self):
+        super().setUp()
+        route.CACHE = route.storage.cache(self.root)
+        self.user = self.root / ".claude/settings.json"
+        self.project = self.root / "Project with spaces"
+        self.project.mkdir()
+        cwd = patch.object(route.Path, "cwd", return_value=self.project)
+        cwd.start()
+        self.addCleanup(cwd.stop)
+        self.payload = self.data(used=96)
+        for rate in self.payload["rate_limits"].values():
+            rate["resets_at"] += time.time()
+        self.payload["model"] = {"display_name": "Sonnet"}
+
+    def callback(self, *args):
+        command = route.claude_session_args(list(args))
+        self.assertEqual(command[0], "--settings")
+        self.assertEqual(command[2:], list(args))
+        return json.loads(command[1])["statusLine"]["command"]
+
+    def invoke(self, callback, payload, **env):
+        return subprocess.run(shlex.split(callback), input=payload, capture_output=True, cwd=self.project,
+                              env=dict(HOME=str(self.root), PATH="/usr/bin:/bin", **env), timeout=10)
+
+    def test_new_install_first_response_and_routing(self):
+        callback = self.callback("--model", "fable")
+        first = self.invoke(callback, b'{"model":{"display_name":"Sonnet"}}')
+        self.assertEqual(first.stdout, b"Sonnet\n")
+        self.assertFalse(route.quota("claude")["fresh"])
+        result = self.invoke(callback, json.dumps(self.payload).encode())
+        self.assertEqual(result.stdout.decode(), "Sonnet · 5h 4% left · 7d 90% left\n")
+        self.assertEqual(route.choose("auto", route.quota("claude"), 5)[0], "chat")
+        self.assertFalse(self.user.exists())
+
+    def test_existing_statusline_preserves_input_output_and_exit_code(self):
+        command = "printf 'custom-marker\\n'; /bin/cat; exit 3"
+        route.write_json(self.user, {"statusLine": {"type": "command", "command": command, "padding": 1}})
+        before = self.user.read_bytes()
+        callback = self.callback("--resume", "session-id")
+        self.assertNotIn("custom-marker", callback)
+        raw = json.dumps(self.payload, indent=2).encode() + b"\n\n"
+        result = self.invoke(callback, raw)
+        self.assertEqual(result.returncode, 3)
+        self.assertEqual(result.stdout, b"custom-marker\n" + raw)
+        self.assertTrue(route.quota("claude")["fresh"])
+        self.assertEqual(self.user.read_bytes(), before)
+        route.write_json(self.user, {"statusLine": {"type": "command", "command": "echo changed"}})
+        self.assertNotIn(b"changed", self.invoke(callback, raw).stdout)
+
+    def test_explicit_settings_project_overrides_and_noninteractive_commands(self):
+        for args in (["--settings", "{}"], ["--settings=x"], ["--setting-sources=user"],
+                     ["--help"], ["--version"], ["auth", "status"], ["--print", "prompt"], ["-p"]):
+            self.assertEqual(route.claude_session_args(args), args)
+        for path in [self.project / ".claude/settings.local.json", self.project / ".claude/settings.json"]:
+            route.write_json(path, {"statusLine": {"type": "command", "command": "exit 1"}})
+            self.assertEqual(route.claude_session_args([]), [])
+            path.unlink()
+        self.user.parent.mkdir()
+        self.user.write_text("{")
+        self.assertEqual(route.claude_session_args([]), [])
+
+    def test_provider_session_does_not_populate_cache(self):
+        callback = self.callback()
+        result = self.invoke(callback, json.dumps(self.payload).encode(), AI_ROUTE_PROVIDER="custom")
+        self.assertEqual(result.stdout, b"Sonnet\n")
+        self.assertFalse(route.quota("claude")["fresh"])
+
+    def test_ordinary_settings_and_interactive_prompt(self):
+        route.write_json(self.user, {"theme": "dark"})
+        callback = self.callback("review this file")
+        result = self.invoke(callback, json.dumps(self.payload).encode(), LANG="zh_CN.UTF-8")
+        self.assertIn("5h 剩余 4%", result.stdout.decode())
+        self.assertEqual(json.loads(self.user.read_text()), {"theme": "dark"})
+        with patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(self.root / "alternate")}):
+            self.assertEqual(route.claude_session_args([]), [])
 
 
 class ProviderTests(RouteFixture):

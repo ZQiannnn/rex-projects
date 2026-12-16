@@ -95,7 +95,9 @@ Rex Server 持有终端进程。重新连接时先回放终端画面，再切到
 | 原生 | 使用执行主机上的 CLI 认证。 |
 | API | 使用为该 Agent 选定的供应商。需要对应协议地址和密钥，可能产生 API 费用。 |
 
-**额度从哪里来。** Codex 从近期本地会话日志读取额度。Claude 需要让 statusLine 将使用量传给 `ai-route statusline` 或 `record-claude`。没有数据时会显示暂无记录，刷新不会发送模型请求。已有 statusLine 时请保留其配置，应用不会自动覆盖它。
+**订阅额度。** Codex 从近期本地会话日志读取额度。Claude Code 用内置的 `cc`、`fcc` 或 `cr` 启动原生订阅会话即可，无需手动配置 statusLine。首次响应后，Claude Code 提供的 5 小时和 7 天剩余额度会同步到 Rex Projects。刷新只读本地记录。
+
+没有状态栏时，Rex Projects 会在当前会话显示模型和剩余额度。已有用户级自定义状态栏时，保留原来的输出，不改写配置文件。项目单独配置了 statusLine、指定了 `--settings` 或使用自定义 `CLAUDE_CONFIG_DIR` 时，沿用原设置，额度可能不会自动同步。
 
 **管理供应商。** 在「设置 → AI 与出口」里添加供应商。Claude 使用 Messages，Codex 使用 Responses，可以只配一端，也可以共用密钥并分别指定地址与模型。编辑已有项时密钥留空会保留原值。⌘S 保存，⌘[ 返回。选择一家供应商不会自动把模式切到 API。
 
