@@ -47,6 +47,8 @@ jobs:
           for bin in MacOS/RexProjects MacOS/rex-bridge Resources/Runtime/bin/python3; do
             lipo "$app/$bin" -verify_arch "$ARCH"
           done
+      - name: Check first-run server setup in an isolated home
+        run: zsh Tests/server-install.zsh
       - run: |
           ./dmg.sh
           mkdir dist
@@ -78,5 +80,5 @@ jobs:
           sha256sum "$prefix-arm64.dmg" "$prefix-x86_64.dmg" > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --generate-notes --title "Rex Projects ${GITHUB_REF_NAME#v}" \
-            --notes "Requires macOS 15+ and a separately installed Rex Server. Ad hoc signed, not notarized." \
+            --notes "macOS 15+. Install Rex Projects, then use Settings → General to download the terminal service on first use if needed. Ad hoc signed, not notarized." \
             "$prefix-arm64.dmg" "$prefix-x86_64.dmg" SHA256SUMS

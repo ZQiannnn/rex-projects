@@ -14,8 +14,8 @@ Yesterday you asked Codex to work on keyboard shortcuts. Today you only remember
 
 ## Quick start
 
-1. **Set up the terminal server.** On macOS 15 or later, install and open [Rex for Mac](https://www.superlogical.com/rex/download) once to make Rex Server available. Rex Projects is an independent client. Public builds ship without the third-party server. With a working server, you can use Rex Projects on its own day to day.
-2. **Install the app.** [Build from source](#build-and-release) or, when available, choose an [official project release](https://github.com/ZQiannnn/rex-projects/releases) for Apple Silicon (`arm64`) or Intel (`x86_64`). Drag the app to Applications. Automated builds are ad hoc signed and have no Apple notarization. Check the source and checksum before installing.
+1. **Install Rex Projects.** On macOS 15 or later, choose the DMG for Apple Silicon (`arm64`) or Intel (`x86_64`) from [GitHub Releases](https://github.com/ZQiannnn/rex-projects/releases). Drag the app to Applications. If no release is available yet, [build from source](#build-and-release). Automated builds are ad hoc signed without Apple notarization.
+2. **No separate Rex desktop app is required.** If you have a working Rex Server or a personal build with an embedded server, open a project directly. On a new Mac, click **Install Terminal Service** in Settings → General. The app downloads an approximately 81 MB macOS disk image from [Rex](https://www.superlogical.com/rex/download), verifies the SHA-256 digest, vendor signature and architecture, and installs only the server. Setup needs an Internet connection once.
 3. **Open your first project.** Press ⌘O or drop a folder into the sidebar. Click it to open a login zsh with your own prompt, environment and aliases. Git enables worktree discovery. The app includes Ghostty, its font and a private Python runtime for AI Route.
 4. **Add agents as needed.** Install Claude Code, Codex or Pi on the Mac that will run the command. Use a native account or configure an API provider. Pi also requires Node.js. Press ⌘, to check installed tools, change languages or enable launch at login in General. The terminal works without agents.
 
@@ -77,7 +77,7 @@ Rex Server owns terminal processes. The client replays the current screen before
 
 The bottom bar and menu bar share local settings. Choose modes, providers and models independently for Claude and Codex. Changes apply to **future launches**. Remote commands use the other host’s credentials and settings.
 
-<p align="center"><img src="docs/images/settings-en.png" width="690" alt="AI and egress settings with the Codex approval checkbox"></p>
+<p align="center"><img src="docs/images/settings-en.png" width="690" alt="AI and egress settings with the Codex approval switch"></p>
 
 | Mode | Behavior |
 | --- | --- |
@@ -91,7 +91,7 @@ The bottom bar and menu bar share local settings. Choose modes, providers and mo
 
 **Pi models.** Keep Pi’s settings or choose one provider. The launcher queries that provider’s configured endpoints in parallel, filters common non-chat models and merges duplicate IDs. Shared `claude-*` models prefer Messages. Other duplicates prefer Responses. If one endpoint fails the other can still work. Specify a model manually for offline use or endpoints without discovery. Switch with `/model`. Registrations last for the process and leave `models.json` and `auth.json` untouched.
 
-**Skip Codex approvals.** Off by default, preserving Codex preferences. When selected, the local launcher passes `--ask-for-approval never` for interactive `cx`, `xr`, `xl` and resume by ID. Commands within existing permissions can execute immediately. Requests needing additional permissions fail. Both the Codex sandbox and the network restrictions below remain in effect. This setting leaves explicit approval flags, noninteractive commands, existing sessions and separate invocations of `codex` alone.
+**Skip Codex approvals.** Use the switch on the Codex row in Settings → AI & Egress. Off by default, preserving Codex preferences. When selected, the local launcher passes `--ask-for-approval never` for interactive `cx`, `xr`, `xl` and resume by ID. Commands within existing permissions can execute immediately. Requests needing additional permissions fail. Both the Codex sandbox and the network restrictions below remain in effect. This setting leaves explicit approval flags, noninteractive commands, existing sessions and separate invocations of `codex` alone.
 
 ## Egress protection and sandboxing
 
@@ -147,7 +147,7 @@ flowchart TD
 
 ## Two Macs and an iPhone
 
-1. Set up Rex Server and Rex Projects on each Mac. In Hosts give each Mac a distinct name, enable Tailscale and sign in with the same account. Access defaults to your account. Check the current scope shown in the panel.
+1. Install Rex Projects on both Macs and complete the terminal service setup if prompted. In Hosts give each Mac a distinct name, enable Tailscale and sign in with the same account. Access defaults to your account. Check the current scope shown in the panel.
 2. If HTTPS is disabled, check MagicDNS and HTTPS Certificates in [Tailscale DNS settings](https://login.tailscale.com/admin/dns), then start sign-in again. Wait for the certificate and copy the HTTPS address shown in the app.
 3. On the other Mac, add a remote host with a label and that address. Configure both directions separately if needed. Use the node URL in place of a gateway IP. Rex on iPhone can scan the QR code with the same account. The code contains only the address. The phone shows Rex sessions, while the custom sidebar stays on the Mac.
 
@@ -159,6 +159,7 @@ General → Open Data Folder points to `~/Library/Application Support/Rex Projec
 
 | Location | Contents |
 | --- | --- |
+| `Server/Rex Server.app` | The on-demand terminal service persists across app updates. |
 | `catalog.json` | Project paths, display names, worktrees and hidden entries |
 | `Route/` | Routing, providers, keys and controller credentials. Sensitive files use owner-only access and are stored outside Keychain. |
 | `RouteState/` and `Backups/` | Watcher records and pre-migration backups. Backups can contain keys. Keep them private. |
@@ -167,7 +168,7 @@ General → Open Data Folder points to `~/Library/Application Support/Rex Projec
 On first use, the backend checks legacy `~/.config/ai-route` and `~/.cache/ai-route` directories, backs up data before migration and keeps compatibility links. Conflicting data or unexpected links stop migration. Avoid running both login items. Before uninstalling, disable launch at login and turn off built-in Tailscale if you want to end remote access.
 
 - **Missing shortcuts**　Open a new project terminal. The app leaves existing shells and external terminals alone. For installations in `~/Applications`, `zsh install-shortcuts.sh` optionally exposes `cx`, `xr` and `xl` to other terminals. Preview legacy AI Route links with `zsh link-commands.sh` before adding `--apply`.
-- **Missing server**　Check that the official server is installed, running and executable. Ghostty alone cannot host Rex sessions.
+- **Missing server**　Use Settings → General to install the terminal service. The first download needs access to the vendor image. If verification fails, setup stops. Check connectivity, available disk space and the app version.
 - **Paused connection**　Check rule mode, the final node, proxy port and credentials. Restore the original chain or confirm a new configuration and relaunch. Keep credentials, full configurations and real conversations out of issues.
 
 ## Build and release
@@ -190,6 +191,7 @@ Run `./build.sh` to build into `.build/` without installing. For a persistent lo
 ./test.sh
 cargo test --manifest-path Bridge/Cargo.toml --locked --release
 zsh Tests/bundle.zsh
+zsh Tests/server-install.zsh
 (cd Route && python3 -B -m unittest discover)
 ./test.sh --rex
 python3 -B Tests/pi_sync.py ".build/Rex Projects.app"

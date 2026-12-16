@@ -33,7 +33,7 @@ zsh runtime.sh "$app/Contents/Resources" "$identity"
 ditto Shell "$app/Contents/Resources/Shell"
 ditto Assets/en.lproj "$app/Contents/Resources/en.lproj"
 cp LICENSE THIRD_PARTY.md "$app/Contents/Resources/Licenses/"
-cp .build/AppIcon.icns projects.lua "$app/Contents/Resources/"
+cp .build/AppIcon.icns projects.lua install-server.sh "$app/Contents/Resources/"
 zsh ghostty-deps.sh
 swiftflags=()
 if [[ ${REX_BUILD_UNSANDBOXED:-0} == 1 ]]; then swiftflags+=(--disable-sandbox); fi

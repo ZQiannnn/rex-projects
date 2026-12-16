@@ -148,6 +148,29 @@ private struct Preferences: View {
     }
     private var general:some View {
         Group {
+            if model.installingServer || !Rex.available {
+                group(L("终端服务")) {
+                    HStack {
+                        Text(L("从 Rex 官网下载约 81 MB，仅安装终端服务。"))
+                            .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+                        Spacer()
+                        if model.installingServer {
+                            ProgressView().controlSize(.small)
+                            Text(L("正在安装…")).font(.callout)
+                        } else {
+                            Button(L("安装终端服务")) {
+                                Task {
+                                    await model.installServer()
+                                    refresh += 1
+                                }
+                            }.buttonStyle(.borderedProminent)
+                        }
+                    }
+                    if !model.installError.isEmpty {
+                        Text(model.installError).font(.callout).foregroundStyle(.orange).textSelection(.enabled)
+                    }
+                }
+            }
             group(L("工作区")) {
                 Toggle(isOn:Binding(get:{ launchAtLogin },set:{ enabled in
                     do {
@@ -242,7 +265,20 @@ private struct Preferences: View {
             group(L("新会话的路由")) {
                 if let agents = routes.snapshot["agents"] as? [String:[String:Any]] {
                     ForEach(["claude","codex"],id:\.self) { agent in
-                        RoutePanel(state:routes).row(agent,agent.capitalized,agents[agent] ?? [:],wide:true)
+                        HStack(spacing:8) {
+                            ViewThatFits(in:.horizontal) {
+                                RoutePanel(state:routes).row(agent,agent.capitalized,agents[agent] ?? [:],wide:true)
+                                    .fixedSize()
+                                RoutePanel(state:routes).row(agent,agent.capitalized,agents[agent] ?? [:],wide:false)
+                            }.lineLimit(1)
+                            Spacer(minLength:0)
+                            if agent == "codex" {
+                                Toggle(L("跳过审批"),isOn:$codexSkipApprovals)
+                                    .toggleStyle(.switch).controlSize(.small).fixedSize()
+                                    .accessibilityLabel(L("Codex 跳过审批"))
+                                    .help(L("仅对本机新建和恢复的交互会话生效。保留沙箱限制，权限不足时操作会失败。"))
+                            }
+                        }
                     }
                     HStack {
                         AgentIcon(mark:.pi)
@@ -262,12 +298,6 @@ private struct Preferences: View {
                          : L("启动时仅同步所选供应商的模型，自动去重。用 /model 切换。"))
                         .font(.caption).foregroundStyle(.secondary)
                 } else { Text(L("等待本机路由状态")).foregroundStyle(.secondary) }
-                Divider()
-                VStack(alignment:.leading,spacing:4) {
-                    Toggle(L("Codex 跳过审批"),isOn:$codexSkipApprovals).toggleStyle(.checkbox)
-                    Text(L("仅对本机新建和恢复的交互会话生效。保留沙箱限制，权限不足时操作会失败。"))
-                        .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
-                }
                 Divider()
                 HStack {
                     Button(L("管理供应商…")) { routes.owner?.openProviders() }

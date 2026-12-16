@@ -111,7 +111,10 @@ func backendRequest(_ args: [String], payload: [String: Any]? = nil) -> [String:
         if CommandLine.arguments.contains("--show-menu") {
             DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.item.button?.performClick(nil) }
         }
-        if firstRun || CommandLine.arguments.contains("--show-settings") { openSettings() }
+        if workspace && !Rex.available {
+            UserDefaults.standard.set("通用",forKey:"preferencesPage")
+            openSettings()
+        } else if firstRun || CommandLine.arguments.contains("--show-settings") { openSettings() }
     }
 
     private func updateStatusAlert() {

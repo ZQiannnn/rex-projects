@@ -3,6 +3,7 @@
 set -eu
 for app in \
   "${REX_SERVER_BUNDLE:-}" \
+  "$HOME/Library/Application Support/Rex Projects/Server/Rex Server.app" \
   "$HOME/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app" \
   "$HOME/Applications/Rex Projects.app/Contents/Helpers/Rex Server.app" \
   "$HOME/Applications/Rex.app/Contents/Helpers/Rex Server.rex" \

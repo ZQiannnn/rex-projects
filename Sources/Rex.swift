@@ -152,15 +152,17 @@ struct Snapshot: Decodable, Equatable {
 }
 
 struct Rex {
+    static var available: Bool { FileManager.default.isExecutableFile(atPath:binary) }
     static var binary: String {
+        let installed = Catalog.home.path + "/Library/Application Support/Rex Projects/Server/Rex Server.app/Contents/MacOS/rex"
         let bundled = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/Rex Server.app/Contents/MacOS/rex").path
         let support = Catalog.home.path + "/Library/Application Support/com.superlogical.rex/RexServer/Versions/Current/Rex Server.app/Contents/MacOS/rex"
         let helper = "/Rex.app/Contents/Helpers/Rex Server.rex/Contents/MacOS/rex"
-        return [bundled, support, Catalog.home.path + "/Applications" + helper, "/Applications" + helper,
+        return [bundled, installed, support, Catalog.home.path + "/Applications" + helper, "/Applications" + helper,
                 Catalog.home.path + "/Applications/Rex.app/Contents/Helpers/Rex Server.app/Contents/MacOS/rex",
                 "/Applications/Rex.app/Contents/Helpers/Rex Server.app/Contents/MacOS/rex",
                 Catalog.home.path + "/.local/bin/rex", "/usr/local/bin/rex", "/opt/homebrew/bin/rex"]
-            .first { FileManager.default.isExecutableFile(atPath: $0) } ?? support
+            .first { FileManager.default.isExecutableFile(atPath: $0) } ?? installed
     }
     let executable: String
     let host: String
@@ -170,7 +172,7 @@ struct Rex {
     }
     @discardableResult func run(_ args: [String]) throws -> Data {
         guard FileManager.default.isExecutableFile(atPath:executable) else {
-            throw Problem(L("未找到 Rex Server。请先安装并打开一次 Rex for Mac。"))
+            throw Problem(L("未找到终端服务。请在「设置 → 通用」中安装。"))
         }
         return try Command.run(executable, ["--timeout", "5s"] + (host.isEmpty ? [] : ["-S", host]) + args)
     }

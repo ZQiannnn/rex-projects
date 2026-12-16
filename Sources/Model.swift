@@ -10,6 +10,28 @@ final class Model: ObservableObject {
     @Published var errors: [String:String] = [:]
     @Published var notice = ""
     @Published var busy = false
+    @Published private(set) var installingServer = false
+    @Published private(set) var installError = ""
+
+    func installServer() async {
+        guard !installingServer, !Rex.available else { return }
+        installingServer = true
+        installError = ""
+        defer { installingServer = false }
+        do {
+            guard let script = Bundle.main.path(forResource:"install-server",ofType:"sh") else {
+                throw CocoaError(.fileNoSuchFile)
+            }
+            _ = try await Task.detached(priority:.utility) {
+                try Command.run("/bin/zsh",["-f",script],timeout:240)
+            }.value
+            guard Rex.available else { throw CocoaError(.fileNoSuchFile) }
+            if notice == L("未找到终端服务。请在「设置 → 通用」中安装。") { notice = "" }
+            refresh(full:true)
+        } catch {
+            installError = L("终端服务安装失败。请检查网络和可用空间，或更新应用后重试。")
+        }
+    }
     @Published private(set) var closing: CloseTarget?
     private var refreshVersion: [String:Int] = [:]
     @Published var collapsed = Set(UserDefaults.standard.stringArray(forKey: "collapsed") ?? [])

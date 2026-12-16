@@ -529,6 +529,11 @@
 "登录项文件冲突，已保留原文件。" = "A login item conflicts with an existing file. The existing file is unchanged.";
 "请先将 Rex Projects 移入应用程序目录。" = "Move Rex Projects to Applications first.";
 "终端服务" = "Terminal service";
-"未找到 Rex Server。请先安装并打开一次 Rex for Mac。" = "Rex Server was not found. Install and open Rex for Mac once.";
+"未找到终端服务。请在「设置 → 通用」中安装。" = "Terminal service unavailable. Install it in Settings → General.";
 "Codex 跳过审批" = "Skip Codex approvals";
 "仅对本机新建和恢复的交互会话生效。保留沙箱限制，权限不足时操作会失败。" = "Applies to new and resumed interactive sessions on this Mac. Sandbox restrictions still apply. Commands that need more access will fail.";
+"跳过审批" = "Skip approvals";
+"从 Rex 官网下载约 81 MB，仅安装终端服务。" = "Download about 81 MB from Rex and install only the terminal service.";
+"正在安装…" = "Installing…";
+"安装终端服务" = "Install Terminal Service";
+"终端服务安装失败。请检查网络和可用空间，或更新应用后重试。" = "Installation failed. Check your connection and disk space, or update the app and retry.";

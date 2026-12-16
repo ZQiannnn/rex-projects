@@ -14,8 +14,8 @@
 
 ## 快速开始
 
-1. **准备终端服务。** 在 macOS 15 或更新系统上安装并打开一次 [Rex for Mac](https://www.superlogical.com/rex/download)，让本机有可用的 Rex Server。Rex Projects 是独立开发的客户端，公开构建不附带第三方 Server。已有可用服务时，日常只需打开 Rex Projects。
-2. **安装应用。** 可按下方[从源码构建](#构建与发布)。有[正式版本](https://github.com/ZQiannnn/rex-projects/releases)时，Apple Silicon 选 `arm64`，Intel 选 `x86_64`，将应用拖入“应用程序”。自动构建使用临时签名，未经 Apple 公证。请核对来源与校验值。
+1. **安装 Rex Projects。** 在 macOS 15 或更新系统上，从 [GitHub Releases](https://github.com/ZQiannnn/rex-projects/releases) 选择与 Mac 匹配的 DMG。Apple Silicon 选 `arm64`，Intel 选 `x86_64`。将应用拖入“应用程序”。如果还没有发布版本，可[从源码构建](#构建与发布)。自动构建使用临时签名，未经 Apple 公证。
+2. **无需另装 Rex 桌面端。** 已有可用 Rex Server 或使用内置服务的自用版时，直接打开项目。新 Mac 首次运行标签版时，在「设置 → 通用」点击「安装终端服务」。应用从 [Rex 官方](https://www.superlogical.com/rex/download)下载约 81 MB 的 macOS 镜像，校验 SHA-256、厂商签名和架构后只安装 Server。首次下载需要联网，后续启动直接复用。
 3. **打开第一个项目。** 按 ⌘O 或把文件夹拖进侧栏。点击项目进入登录式 zsh，沿用你的提示符、环境和已有别名。Git 用于发现 Worktree。Ghostty、字体和 AI Route 的专用 Python 已随应用提供。
 4. **按需启用 Agent。** 在执行命令的 Mac 安装 Claude Code、Codex 或 Pi，使用原生账号或配置 API 供应商。Pi 还需要 Node.js。按 ⌘, 打开「通用」检查组件、选择语言和设置登录时启动。终端可以独立使用。
 
@@ -91,7 +91,7 @@ Rex Server 持有终端进程。重新连接时先回放终端画面，再切到
 
 **Pi 的模型列表。** 选择「Pi 原有配置」或指定一家供应商。指定后，启动器并行请求这家供应商的两个已配置模型端点，过滤常见非对话模型，按 ID 去重。重复的 `claude-*` 优先走 Messages，其他重复项优先走 Responses。一个端点不可用时仍可用另一个。离线或不支持模型发现时可手填模型。用 `/model` 切换。模型仅在进程中注册，不改写 Pi 的 `models.json` 和 `auth.json`。
 
-**Codex 跳过审批。** 默认关闭，沿用 Codex 自身配置。勾选后，本机内置启动器对 `cx`、`xr`、`xl` 和按 ID 恢复的交互会话传入 `--ask-for-approval never`。命令在已有权限内可直接执行，权限不够会失败。此选项保留 Codex 自身的沙箱，也不关闭下面的网络限制。显式审批参数、非交互命令、已启动的会话及独立安装的 `codex` 不受此偏好控制。
+**Codex 跳过审批。** 在「设置 → AI 与出口」的 Codex 行右侧切换。默认关闭，沿用 Codex 自身配置。勾选后，本机内置启动器对 `cx`、`xr`、`xl` 和按 ID 恢复的交互会话传入 `--ask-for-approval never`。命令在已有权限内可直接执行，权限不够会失败。此选项保留 Codex 自身的沙箱，也不关闭下面的网络限制。显式审批参数、非交互命令、已启动的会话及独立安装的 `codex` 不受此偏好控制。
 
 ## 出口保护与沙箱
 
@@ -147,7 +147,7 @@ flowchart TD
 
 ## 两台 Mac 与 iPhone
 
-1. 两台 Mac 各自准备 Rex Server 和 Rex Projects。在「主机与配对」为每台机器取不同的名称，开启 Tailscale，用同一账号登录。默认仅本人账号可连接，请核对面板显示的访问范围。
+1. 两台 Mac 都安装 Rex Projects，按首次启动提示准备终端服务。在「主机与配对」为每台机器取不同的名称，开启 Tailscale，用同一账号登录。默认仅本人账号可连接，请核对面板显示的访问范围。
 2. 如提示未启用 HTTPS，在 [Tailscale DNS 设置](https://login.tailscale.com/admin/dns)确认 MagicDNS 和 HTTPS Certificates 已开启，再次点击「开启并登录」。等待证书签发后复制面板生成的 HTTPS 地址。
 3. 另一台 Mac 在「添加远程 Mac」填写主机名和该地址。需要双向访问就两边各添加一次。不要填网关 IP。iPhone 上的 Rex 可用同一账号扫描二维码，二维码只包含地址。手机展示 Rex 会话列表，桌面侧栏保留在 Mac 上。
 
@@ -159,6 +159,7 @@ flowchart TD
 
 | 位置 | 内容 |
 | --- | --- |
+| `Server/Rex Server.app` | 首次按需安装的终端服务。与应用分开存放，更新应用时保留。 |
 | `catalog.json` | 项目路径、显示名、Worktree 与隐藏项 |
 | `Route/` | 路由、供应商、API 密钥与控制器凭据。敏感文件按当前用户可读写的本地文件保存，并非钥匙串加密。 |
 | `RouteState/`、`Backups/` | 出口守护记录、迁移前备份。备份可能包含密钥，请勿上传。 |
@@ -167,7 +168,7 @@ flowchart TD
 首次使用会检查旧 AI Route 的 `~/.config/ai-route` 和 `~/.cache/ai-route`，迁移前先备份并为旧路径保留兼容链接。发现两套独立数据或意外链接时会停止，避免覆盖。不要同时启用新旧登录项。卸载前关闭「登录时启动」，如需断开远程访问也请关闭内置 Tailscale。
 
 - **简码没生效**　先在应用中新开项目终端。旧 shell 和外部终端不会被改写。安装在 `~/Applications` 时可选用 `zsh install-shortcuts.sh` 给外部终端添加 `cx`、`xr`、`xl`。迁移旧 AI Route 链接可先运行 `zsh link-commands.sh` 预览，确认后加 `--apply`。
-- **提示找不到 Server**　确认官方服务已经安装、启动且可执行。仅安装 Ghostty 不提供 Rex 会话服务。
+- **提示找不到 Server**　在「设置 → 通用」安装终端服务。首次安装需要访问官方镜像。校验失败时应用会停止安装，请检查网络、可用空间和应用版本。
 - **连接暂停**　先检查规则模式、策略组最终节点、代理端口和认证。恢复原链或确认新配置后重开会话。请勿在 Issue 上传凭据、完整配置或真实对话。
 
 ## 构建与发布
@@ -190,6 +191,7 @@ open "$HOME/Applications/Rex Projects.app"
 ./test.sh
 cargo test --manifest-path Bridge/Cargo.toml --locked --release
 zsh Tests/bundle.zsh
+zsh Tests/server-install.zsh
 (cd Route && python3 -B -m unittest discover)
 ./test.sh --rex
 python3 -B Tests/pi_sync.py ".build/Rex Projects.app"

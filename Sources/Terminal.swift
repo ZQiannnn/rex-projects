@@ -17,7 +17,7 @@ extension Notification.Name {
         palette = 3=#ffcf79
         palette = 4=#86baff
         palette = 5=#d3a4ff
-        palette = 6=#62e2db
+        palette = 6=#78c4bd
         palette = 7=#e9edf4
         palette = 8=#a1adbf
         palette = 9=#ff9a9e
