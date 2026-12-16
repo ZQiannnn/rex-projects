@@ -1,6 +1,21 @@
 import SwiftUI
 
+// Window events arrive before SwiftUI dispatches a button click. Track the
+// actual control frames, including the scroll offset of the tab strip.
+struct HeaderControlArea: NSViewRepresentable {
+    final class Marker: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            (window as? WorkspaceWindow)?.headerControls.add(self)
+        }
+        override func hitTest(_ point:NSPoint) -> NSView? { nil }
+    }
+    func makeNSView(context:Context) -> Marker { Marker() }
+    func updateNSView(_ view:Marker,context:Context) {}
+}
+
 final class WorkspaceWindow: NSWindow {
+    fileprivate let headerControls = NSHashTable<NSView>.weakObjects()
     private var beforeZoom: NSRect?
     private var lastHeaderDown: (TimeInterval,NSPoint)?
     override func performZoom(_ sender: Any?) {
@@ -19,12 +34,14 @@ final class WorkspaceWindow: NSWindow {
     override func sendEvent(_ event:NSEvent) {
         if event.type == .leftMouseDown {
             let p = event.locationInWindow
-            if p.y >= frame.height - 33 && p.x > 79 {
+            if p.y >= frame.height - 33 && p.x > 79 && !headerControls.allObjects.contains(where: {
+                $0.window === self && $0.bounds.intersection($0.visibleRect).contains($0.convert(p,from:nil))
+            }) {
                 let last = lastHeaderDown
                 lastHeaderDown = (event.timestamp,p)
-                if event.clickCount == 2 || (last.map {
-                    event.timestamp - $0.0 < NSEvent.doubleClickInterval && hypot($0.1.x-p.x,$0.1.y-p.y) < 5
-                } ?? false) {
+                if let last, event.clickCount == 2 || (
+                    event.timestamp - last.0 < NSEvent.doubleClickInterval && hypot(last.1.x-p.x,last.1.y-p.y) < 5
+                ) {
                     lastHeaderDown = nil
                     performZoom(nil)
                     return

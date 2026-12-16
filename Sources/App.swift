@@ -106,7 +106,7 @@ private struct TerminalPane: View {
                                     .help(t.displayTitle).id(t.id)
                                     .contextMenu { Button(L("重命名标签")) { m.renameTab(current.host,session,t) } }
                                 }
-                            }
+                            }.background(HeaderControlArea())
                         }.onChange(of:current.tab,initial:true) { _,id in reader.scrollTo(id) }
                     }
                     if let project {
@@ -115,6 +115,7 @@ private struct TerminalPane: View {
                                 Button(action.title) { m.open(current.host,project:project,launch:action) }
                             }
                         } label: { Image(systemName:"plus") }.menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().padding(.horizontal,10).help(L("新建标签"))
+                            .frame(height:33).background(HeaderControlArea())
                     }
                 } else {
                     Text(m.errors[current.host] ?? L("会话已关闭")).lineLimit(1)
@@ -122,7 +123,9 @@ private struct TerminalPane: View {
                 }
                 Button { m.selected = nil } label: { Image(systemName:"square.grid.2x2") }
                     .help(L("工作区首页，保留会话")).buttonStyle(.plain).foregroundStyle(.secondary).padding(.horizontal,14)
+                    .frame(height:33).background(HeaderControlArea())
             }.frame(height:33).background(Ink.chrome)
+                .contentShape(Rectangle()).pointerStyle(.link)
             HStack(spacing:6) {
                 Image(systemName:project?.parent == nil ? "folder" : "arrow.triangle.branch")
                     .foregroundStyle(project.map { Ink.accent($0,in:projects) } ?? Ink.mint)
@@ -159,22 +162,32 @@ private struct TabButton: View {
     let select:()->Void
     let close:()->Void
     @State private var hover = false
+    @State private var closeHover = false
     var body: some View {
-        HStack(spacing:6) {
+        HStack(spacing:0) {
             Button(action:select) {
                 HStack(spacing:8) {
                     Image(systemName:"terminal").foregroundStyle(active ? Ink.mint : .secondary)
                     Text(title).lineLimit(1)
                     Spacer(minLength:0)
-                }.contentShape(Rectangle())
+                }.padding(.leading,13).frame(maxWidth:.infinity,maxHeight:.infinity)
+                    .contentShape(Rectangle())
             }
-            Button(action:close) { Image(systemName:"xmark").font(.system(size:10)) }
-                .opacity(active || hover ? 0.8 : 0).help(L("关闭标签"))
-        }.buttonStyle(.plain).padding(.horizontal,13).frame(width:192,height:33)
+            Button(action:close) {
+                Image(systemName:"xmark").font(.system(size:11,weight:.medium))
+                    .foregroundStyle(closeHover ? Color.white : Color.white.opacity(0.68))
+                    .frame(width:22,height:22)
+                    .background(.white.opacity(closeHover ? 0.18 : 0),in:RoundedRectangle(cornerRadius:5))
+                    .opacity(active || hover || closeHover ? 1 : 0)
+                    .frame(width:34,height:33).contentShape(Rectangle())
+            }
+            .onHover { closeHover = $0 }
+            .accessibilityLabel(L("关闭标签")).help(L("关闭标签"))
+        }.buttonStyle(.plain).frame(width:192,height:33)
             .foregroundStyle(active ? Color.white : Color.secondary)
             .background(active ? Ink.pane : hover ? Color.white.opacity(0.04) : .clear)
-            .overlay(alignment:.bottom) { if active { Rectangle().fill(Ink.mint).frame(height:2) } }
-            .overlay(alignment:.trailing) { Rectangle().fill(Ink.seam).frame(width:1) }
+            .overlay(alignment:.bottom) { if active { Rectangle().fill(Ink.mint).frame(height:2).allowsHitTesting(false) } }
+            .overlay(alignment:.trailing) { Rectangle().fill(Ink.seam).frame(width:1).allowsHitTesting(false) }
             .onHover { hover = $0 }
     }
 }
