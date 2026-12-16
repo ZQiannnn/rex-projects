@@ -1,0 +1,3 @@
+if [[ -n "${AI_ROUTE_DEV_BIN-}" && "$PATH" != "$AI_ROUTE_DEV_BIN:"* ]]; then
+    export PATH="$AI_ROUTE_DEV_BIN:$PATH"
+fi

@@ -1,0 +1,3 @@
+#!/bin/zsh -f
+here="${0:A:h}"
+exec "$here/../Runtime/bin/python3" -E -s -B "$here/route.py" "$@"

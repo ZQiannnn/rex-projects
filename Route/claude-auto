@@ -1,0 +1,5 @@
+#!/bin/zsh
+source "${0:A:h}/sub-fallback.zsh"
+[[ $1 == (-v|--version) ]] && { _ai_native claude "$@"; exit $?; }
+model_window=; [[ ${(L)*} == *fable* ]] && model_window=Fable
+if _sub_out claude "$model_window"; then _chat "$@"; else _ai_native claude "$@"; fi

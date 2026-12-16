@@ -1,0 +1,318 @@
+import Foundation
+
+@main struct Checks {
+    static func main() throws {
+        let pipe = Pipe()
+        let screen = Data(String(repeating:"中文",count:32768).utf8)
+        let live = Data("live".utf8)
+        DispatchQueue.global().async {
+            let writer = pipe.fileHandleForWriting
+            writer.write(Data([0,3]))
+            writer.write(Data([0,0]))
+            writer.write(screen)
+            writer.write(live)
+            writer.closeFile()
+        }
+        let replay = try TerminalReplay.read(from:pipe.fileHandleForReading)
+        precondition(replay == screen && pipe.fileHandleForReading.readDataToEndOfFile() == live)
+        for bad in [[0,1], [0,0,0,2,42], [255,255,255,255]] {
+            let broken = Pipe()
+            broken.fileHandleForWriting.write(Data(bad.map { UInt8($0) }))
+            broken.fileHandleForWriting.closeFile()
+            let result = try TerminalReplay.read(from:broken.fileHandleForReading)
+            precondition(result == nil)
+        }
+        print("PASS fragmented 192 KiB terminal replay, live boundary and truncated frames")
+        var project = Project(path:"/example",name:"Example",color:"#808080")
+        var branch = Project(path:"/feature",name:"Feature",parent:project.path)
+        let accent = project.displayRGB(in:[project,branch])
+        precondition(accent != 0x808080 && project.color == "#808080")
+        precondition(branch.displayRGB(in:[project,branch]) == accent)
+        project.name = "Renamed"
+        project.color = nil
+        precondition(project.displayRGB(in:[branch,project]) == accent)
+        project.color = "#3e63dd"
+        branch.color = "#808080"
+        precondition(branch.displayRGB(in:[project]) == 0x3e63dd)
+        branch.color = "9BCD1E"
+        precondition(branch.displayRGB(in:[project]) == 0x9bcd1e)
+        print("PASS stable project colors, inherited worktree accents and custom overrides")
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        do {
+            let bundle = dir.appendingPathComponent("Rex Projects.app")
+            let executable = bundle.appendingPathComponent("Contents/MacOS/RexProjects")
+            try FileManager.default.createDirectory(at:executable.deletingLastPathComponent(),withIntermediateDirectories:true)
+            try FileManager.default.createSymbolicLink(at:executable,withDestinationURL:URL(fileURLWithPath:"/usr/bin/true"))
+            precondition(!LoginItem.isEnabled(home:dir,bundle:bundle))
+            try LoginItem.setEnabled(true,home:dir,bundle:bundle)
+            precondition(LoginItem.isEnabled(home:dir,bundle:bundle))
+            precondition(LoginItem.arguments(bundle) == ["/usr/bin/open","-g",bundle.path,"--args","--menu-only"])
+            try LoginItem.setEnabled(false,home:dir,bundle:bundle)
+            precondition(!LoginItem.isEnabled(home:dir,bundle:bundle))
+            print("PASS one login switch, silent startup and spaces in bundle paths")
+        }
+        do {
+            let fixtures = [(".pi/agent/sessions/sample", """
+                {"type":"session","id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","cwd":"/example"}
+                {"type":"message","message":{"role":"user","content":[{"type":"text","text":"First question\\nDetails"}]}}
+                """),(".claude/projects/sample", """
+                {"type":"user","sessionId":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb","cwd":"/feature","message":{"role":"user","content":"Question"}}
+                {"type":"ai-title","aiTitle":"Generated"}
+                {"type":"custom-title","customTitle":"Manual"}
+                {"type":
+                """)]
+            for (folder,body) in fixtures {
+                let path = dir.appendingPathComponent(folder)
+                try FileManager.default.createDirectory(at:path,withIntermediateDirectories:true)
+                try body.write(to:path.appendingPathComponent("qa.jsonl"),atomically:true,encoding:.utf8)
+            }
+            let db = dir.appendingPathComponent(".codex/state_5.sqlite")
+            try FileManager.default.createDirectory(at:db.deletingLastPathComponent(),withIntermediateDirectories:true)
+            _ = try Command.run("/usr/bin/sqlite3",[db.path,"""
+                CREATE TABLE threads(id,cwd,title,name,updated_at,archived,source);
+                INSERT INTO threads VALUES ('cccccccc-cccc-cccc-cccc-cccccccccccc','/example','Question','Task',5,0,'cli'),
+                  ('dddddddd-dddd-dddd-dddd-dddddddddddd','/example','Hidden','',6,1,'cli'),
+                  ('eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee','/example','Tool','',7,0,'exec');
+                """])
+            let history = SavedSession.read(paths:["/example"],home:dir)
+            precondition(history.map(\.title) == ["First question","Task"])
+            precondition(history.map(\.launch) == [.pi,.codexResume])
+            let branchHistory = SavedSession.read(paths:["/feature"],home:dir)
+            precondition(branchHistory.map(\.title) == ["Manual"] && branchHistory[0].launch == .resume)
+            for (item,flag) in [(history[0],"--session"),(history[1],"resume"),(branchHistory[0],"--resume")] {
+                let args = item.launch.arguments(local:true,resumeID:item.id)
+                precondition(args.count == 4 && args[1].hasSuffix("/" + item.launch.routeTool))
+                precondition(args[2] == flag && args[3] == item.id.uuidString.lowercased())
+            }
+            let active = Tab(id:"1",title:"Codex",state:"idle",stamp:"",block:nil,tiles:nil,agent:"Codex",task:nil,terminalTitle:"Build QA | sample")
+            precondition(active.topic == "Build QA")
+            print("PASS project-specific Claude, Pi and Codex titles, archive filtering and partial transcripts")
+        }
+        let root = dir.appendingPathComponent("带 空格 $x")
+        let tree = dir.appendingPathComponent("tree")
+        func git(_ args: String...) throws {
+            _ = try Command.run("/usr/bin/git", ["-C",root.path,"-c","core.hooksPath=/dev/null","-c","commit.gpgsign=false"] + args)
+        }
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        try git("init","-q")
+        try git("-c","user.name=Test","-c","user.email=t@example.org","commit","--allow-empty","-m","init")
+        try Catalog.createTree(from:Project(path:root.path,name:"Repo"),branch:"feat/foo",in:tree)
+        var list = Catalog()
+        list.add(root)
+        list.add(root)
+        list.scan()
+        precondition(list.projects.count == 2 && list.projects[1].parent == root.path && list.projects[1].name == "feat/foo")
+        list.remove(list.projects[1])
+        list.scan()
+        precondition(list.projects.count == 1)
+        list.hidden.removeAll()
+        list.scan()
+        try git("worktree","remove",tree.path)
+        list.scan()
+        precondition(list.projects.count == 1)
+        var catalog = Catalog(projects:[
+            Project(path:"/src",name:"Repo",color:"#808080"),
+            Project(path:"/a",name:"release",parent:"/src"),
+            Project(path:"/b",name:"release",parent:"/src")
+        ])
+        let a = catalog.projects
+        precondition(a.count == 3 && a[1].parent == "/src" && a[1].label(in:a) != a[2].label(in:a))
+        let out = dir.appendingPathComponent("catalog.json")
+        try Catalog().save(to:out)
+        let empty = try Catalog.load(out)
+        precondition(empty.projects.isEmpty && empty.hidden.isEmpty)
+        try catalog.save(to:out)
+        let copy = try Catalog.load(out)
+        precondition(copy == catalog)
+        catalog.move("/b",-1)
+        precondition(catalog.projects[1].path == "/b")
+        catalog.remove(a[0])
+        precondition(catalog.projects.isEmpty)
+        precondition(Launch.claude.arguments(local:true).last!.contains("/claude-auto") && Launch.codex.arguments(local:true).last!.contains("/codex-auto"))
+        precondition(Set(Launch.allCases.map(\.shortcut)).count == Launch.allCases.count)
+        precondition(Launch.claude.options.isEmpty && Launch.fable.options == ["--model","fable"])
+        precondition(Launch.resume.options == ["--resume"])
+        for action in [Launch.codex,.codexResume,.codexLast] {
+            let args = action.arguments(local:true)
+            precondition(args[1].hasSuffix("/codex-auto"))
+            precondition(!args.joined().contains("bypass"))
+            precondition(action.arguments(local:false).suffix(action.options.count) == action.options[...])
+        }
+        precondition(Launch.codexResume.options == ["resume"] && Launch.codexLast.options == ["resume","--last"])
+        let stub = dir.appendingPathComponent("rex")
+        let calls = dir.appendingPathComponent("calls")
+        try """
+        #!/bin/sh
+        echo "$*" >> "$(dirname "$0")/calls"
+        """.write(to:stub,atomically:true,encoding:.utf8)
+        try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:stub.path)
+        try Rex("studio",executable:stub.path).focus(.init(session:"sid",window:"wid"))
+        let lines = try String(contentsOf:calls,encoding:.utf8).split(separator:"\n")
+        precondition(lines.count == 1 && lines[0].hasSuffix("-S studio window focus -s sid wid"))
+        print("PASS catalog, worktrees, tab selection, launch commands")
+        if let socket = ProcessInfo.processInfo.environment["REX_TEST_SOCKET"] {
+            precondition(socket.hasPrefix("/tmp/rexp.") && socket.hasSuffix("/test.sock"))
+            let rex = Rex(socket,executable:ProcessInfo.processInfo.environment["REX_TEST_BINARY"]!)
+            // Exercise the local PID inspection path without touching the user's server.
+            let wrapper = dir.appendingPathComponent("test-local-rex")
+            let cli = rex.executable.replacingOccurrences(of:"'",with:"'\\''")
+            try "#!/bin/sh\nexec '\(cli)' --autostart=false -S '\(socket)' \"$@\"\n"
+                .write(to:wrapper,atomically:true,encoding:.utf8)
+            try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:wrapper.path)
+            let local = Rex(executable:wrapper.path)
+            try FileManager.default.copyItem(atPath:"/bin/sleep",toPath:dir.appendingPathComponent("claude").path)
+            for (command,expected) in [("read -r answer",""),("/bin/bash -c 'sleep 30; :'","bash"),("./claude 30","Claude")] {
+                let script = #"printf "\033]7501;state=idle:app=codex\007"; "# + command + "; :"
+                let raw = try local.run(["new","LocalCloseQA","--json","-c",dir.path,"--shell=none","--","/bin/zsh","-fc",script])
+                let session = try JSONDecoder().decode(Created.self,from:raw).session_id
+                defer { _ = try? local.run(["kill",session]) }
+                Thread.sleep(forTimeInterval:0.35)
+                let (_,tab,_) = try local.snapshot().terminal(.init(session:session))
+                precondition(tab.agent == "Codex" && tab.state == "idle" && !tab.stamp.isEmpty)
+                let jobs = try local.close(session:session,tab:tab.id)
+                guard jobs == (expected.isEmpty ? [] : ["Codex · " + expected]) else {
+                    throw Problem("Expected \(expected) with an idle parent, got \(jobs)")
+                }
+            }
+            print("PASS local idle agent closes, nested shell and child agent require confirmation")
+            let initial = try rex.network()
+            precondition(initial.state == "disabled" && initial.login == nil && initial.pairingAddress == nil)
+            let stopped = try rex.network(["off"])
+            precondition(stopped.state == "disabled")
+            precondition(NetworkNode.validName("mac-pro") && !NetworkNode.validName("-x"))
+            precondition(NetworkNode.validEndpoint("https://mac-pro.test.ts.net") && !NetworkNode.validEndpoint("http://example.org"))
+            precondition(!NetworkNode.validEndpoint("https://user:password@host"))
+            let login = try JSONDecoder().decode(NetworkNode.self,from:Data(#"{"state":"needs_login","auth_url":"https://login.tailscale.com/a/example"}"#.utf8))
+            precondition(login.login?.host == "login.tailscale.com" && login.pairingAddress == nil)
+            let ready = try JSONDecoder().decode(NetworkNode.self,from:Data(#"{"state":"running","https":{"state":"available","url":"https://node.example.ts.net"}}"#.utf8))
+            precondition(ready.pairingAddress == "https://node.example.ts.net" && ready.login == nil)
+            let certOff = try JSONDecoder().decode(NetworkNode.self,from:Data(#"{"state":"disabled","error":"HTTPS certificates are off for this tailnet. Turn them on ..."}"#.utf8))
+            let pending = try JSONDecoder().decode(NetworkNode.self,from:Data(#"{"state":"running","https":{"state":"pending"}}"#.utf8))
+            let failure = try JSONDecoder().decode(NetworkNode.self,from:Data(#"{"state":"running","error":"connection failed"}"#.utf8))
+            precondition(certOff.needsHTTPSCertificates && !certOff.awaitingHTTPS)
+            precondition(pending.awaitingHTTPS && pending.pairingAddress == nil)
+            precondition(!failure.needsHTTPSCertificates && !failure.awaitingHTTPS)
+            precondition(!initial.awaitingHTTPS && !login.awaitingHTTPS && !ready.awaitingHTTPS)
+            print("PASS Tailscale disabled, off, simulated login, certificate error, pending and paired states")
+            let tools = dir.appendingPathComponent("Route")
+            try FileManager.default.createDirectory(at:tools,withIntermediateDirectories:false)
+            for name in ["claude-auto","codex-auto","pi-auto"] {
+                let wrapper = tools.appendingPathComponent(name)
+                try """
+                #!/bin/sh
+                printf '%s|%s|%s\\n' "${0##*/}" "$*" "$PWD" >> "$PWD/log"
+                """.write(to:wrapper,atomically:true,encoding:.utf8)
+                try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:wrapper.path)
+            }
+            struct Created:Decodable { let session_id:String }
+            // Use the actual shortcuts in an isolated zsh startup directory.
+            let shell = dir.appendingPathComponent("Shell")
+            try FileManager.default.createDirectory(at:shell,withIntermediateDirectories:false)
+            try FileManager.default.copyItem(at:URL(fileURLWithPath:"Shell/.zshenv"),to:shell.appendingPathComponent(".zshenv"))
+            let data = try rex.run(["new","InPlaceQA","--json","-c",tools.path,"--env","ZDOTDIR="+shell.path,"--env","REX_PROJECTS_ZDOTDIR="+tools.path,"--env","PS1=❯ ","--shell=none","--","/bin/zsh","-i"])
+            let sid = try JSONDecoder().decode(Created.self,from:data).session_id
+            defer { _ = try? rex.run(["kill",sid]) }
+            let target = Rex.Destination(session:sid)
+            let (_,window,pane) = try rex.snapshot().terminal(target)
+            try rex.run(["window","rename","-s",sid,"--",window.id,"Agent QA"])
+            let renamed = try rex.snapshot().terminal(target)
+            precondition(renamed.1.title == "Agent QA")
+            try rex.run(["split","-s",sid,"-b",pane,"--json","--shell=none","--","/bin/sleep","60"])
+            let (_,_,busyPane) = try rex.snapshot().terminal(target)
+            precondition(pane != busyPane)
+            Thread.sleep(forTimeInterval:0.35)
+            func launch(_ action:Launch,_ block:String) throws -> Rex.LaunchPlacement {
+                try rex.launchHere(action,session:sid,tab:window.id,block:block)
+            }
+            let occupied = try launch(.codex,busyPane)
+            precondition(occupied == .newTab)
+            do {
+                _ = try launch(.codex,"missing")
+                preconditionFailure("A missing pane must not trigger another launch")
+            } catch is Problem {}
+            let record = tools.appendingPathComponent("log")
+            var expected = ""
+            for action in [Launch.claude,.codex,.fable,.resume,.codexResume,.codexLast,.pi] {
+                let placement = try launch(action,pane)
+                precondition(placement == .currentPane)
+                expected += action.routeTool + "|" + action.options.joined(separator:" ") + "|" + tools.path + "\n"
+                for _ in 0..<40 {
+                    if (try? String(contentsOf:record,encoding:.utf8)) == expected { break }
+                    Thread.sleep(forTimeInterval:0.05)
+                }
+                let actual = try String(contentsOf:record,encoding:.utf8)
+                precondition(actual == expected)
+                Thread.sleep(forTimeInterval:0.1)
+            }
+            try rex.run(["block","send","-s",sid,"-b",pane,"draft"])
+            Thread.sleep(forTimeInterval:0.15)
+            let drafting = try launch(.claude,pane)
+            precondition(drafting == .newTab)
+            let draft = try rex.run(["block","call","-s",sid,"-b",pane,"format"])
+            precondition(String(decoding:draft,as:UTF8.self).contains("draft"))
+            let after = try rex.snapshot()
+            precondition(after.sessions?.first(where:{$0.id==sid})?.tabs?.count == 1)
+            print("PASS seven current-pane launches, arguments, working directory, new-tab fallback for busy panes and drafts, missing pane protection")
+            let p = list.projects[0]
+            let dest = try rex.resolve(p, in:list, launch:nil)
+            defer { _ = try? rex.run(["kill",dest.session]) }
+            let again = try rex.resolve(p, in:list, launch:nil)
+            precondition(dest.session == again.session)
+            let tab = try rex.resolve(p, in:list, launch:.terminal)
+            let snap = try rex.snapshot()
+            precondition(snap.session(p)?.tabs?.count == 2 && snap.session(p)?.tabs?.last?.id == tab.window)
+            precondition(snap.endpoint == socket)
+            let (_,selected,block) = try snap.terminal(tab)
+            precondition(selected.id == tab.window && !block.isEmpty)
+            precondition((try? snap.terminal(.init(session:dest.session,window:"missing"))) == nil)
+            try rex.focus(tab)
+            let focused = try rex.snapshot().terminal(dest)
+            precondition(focused.2 == block)
+            for direction in ["right","below"] {
+                try rex.run(["split","-s",dest.session,"--split",direction,"-c",p.path,"--json"])
+            }
+            let (_,split,selectedBlock) = try rex.snapshot().terminal(tab)
+            let tiles = split.tiles ?? []
+            precondition(tiles.count == 3 && tiles.last?.id == selectedBlock)
+            precondition(tiles.last?.rect == [0.5,0.5,0.5,0.5])
+            try rex.run(["block","close","-s",dest.session,"-w",split.id,selectedBlock])
+            let two = try rex.snapshot().terminal(tab)
+            precondition(two.1.tiles?.count == 2)
+            print("PASS split right, below, focus and close pane")
+            let closing = CloseTarget(host:"",tab:two.1.id,block:nil)
+            let partial = CloseTarget(host:"",tab:two.1.id,block:two.2)
+            for pane in two.1.tiles ?? [] {
+                precondition(closing.includes(host:"",tab:two.1.id,block:pane.id))
+                precondition(!closing.includes(host:"remote",tab:two.1.id,block:pane.id))
+                precondition(!closing.includes(host:"",tab:"other",block:pane.id))
+                precondition(partial.includes(host:"",tab:two.1.id,block:pane.id) == (pane.id == two.2))
+            }
+            var preview = snap
+            preview.removeTab(two.1.id,session:dest.session)
+            precondition(preview.session(p)?.tabs?.count == 1)
+            print("PASS close suppresses only the intended disconnect, preserves adjacent tab")
+            let info = try rex.run(["window","ls","-s",dest.session,"--json"])
+            let text = String(decoding: info,as:UTF8.self)
+            precondition(text.contains("Terminal"))
+            // Closing the last window leaves a named session in Rex.
+            for current in snap.session(p)?.tabs ?? [] {
+                _ = try rex.close(session:dest.session,tab:current.id,confirmed:true)
+            }
+            let empty = try rex.snapshot()
+            precondition(empty.session(p) == nil)
+            let reopened = try rex.resolve(p,in:list,launch:nil)
+            precondition(reopened.session == dest.session)
+            let restored = try rex.snapshot()
+            let (_,fresh,_) = try restored.terminal(reopened)
+            precondition(restored.session(p)?.tabs?.count == 1 && fresh.title == "Terminal")
+            let reused = try rex.resolve(p,in:list,launch:nil)
+            let afterReuse = try rex.snapshot()
+            let (_,same,_) = try afterReuse.terminal(reused)
+            precondition(same.id == fresh.id && afterReuse.session(p)?.tabs?.count == 1)
+            print("PASS reopen an empty project session and reuse the replacement terminal")
+            print("PASS real Rex create, reuse, second tab, snapshot, cleanup")
+        }
+    }
+}

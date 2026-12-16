@@ -1,0 +1,5 @@
+#!/bin/sh
+# This directory is added to PATH only inside an AI Route development session.
+case "${AI_ROUTE_SSH_PORT-}" in ''|*[!0-9]*) exit 2 ;; esac
+case "${0##*/}" in ssh|sftp|scp) tool="${0##*/}" ;; *) exit 2 ;; esac
+exec "/usr/bin/$tool" -o "ProxyCommand=/usr/bin/nc -X connect -x 127.0.0.1:$AI_ROUTE_SSH_PORT %h %p" "$@"
