@@ -17,10 +17,12 @@
 
 ## Quick start
 
-1. **Install Rex Projects.** On macOS 15 or later, download the DMG for Apple Silicon (`arm64`) or Intel (`x86_64`) from [GitHub Releases](https://github.com/ZQiannnn/rex-projects/releases). Drag Rex Projects to Applications. If you need to re-sign the app locally, verify that you trust the download, quit the app and run the following command in Terminal.
+1. **Install Rex Projects.** On macOS 15 or later, download the DMG for Apple Silicon (`arm64`) or Intel (`x86_64`) from [GitHub Releases](https://github.com/ZQiannnn/rex-projects/releases). Drag Rex Projects to Applications. To update, replace the previous app without re-signing it.
+
+   **Only if macOS blocks the first launch**, check the source and the release’s `SHA256SUMS`. Once you trust the download, choose **System Settings → Privacy & Security → Open Anyway** or run the command below to clear all extended attributes from the app, including its quarantine flag.
 
    ```sh
-   codesign --force --sign - "/Applications/Rex Projects.app"
+   xattr -cr "/Applications/Rex Projects.app"
    ```
 
 2. **Open the app.** Rex Projects is the only app you need on your Mac. If prompted, complete the one-time terminal setup in Settings → General while online.

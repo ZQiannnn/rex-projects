@@ -18,10 +18,10 @@ jobs:
           - arch: x86_64
             runner: macos-26-intel
     runs-on: ${{ matrix.runner }}
+    environment: release-signing
     timeout-minutes: 45
     env:
       ARCH: ${{ matrix.arch }}
-      REX_SIGN_IDENTITY: '-'
       REX_EMBED_SERVER: '0'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -38,8 +38,9 @@ jobs:
       - run: bash .github/prepare-macos.sh
       - run: ./test.sh
       - run: cargo test --manifest-path Bridge/Cargo.toml --locked --release
-      - run: ./build.sh
-      - name: Verify signed app, runtime and architecture
+      - name: Build for testing without the release key
+        run: REX_SIGN_IDENTITY=- ./build.sh
+      - name: Verify app, runtime and architecture
         run: |
           zsh Tests/bundle.zsh
           app=".build/Rex Projects.app/Contents"
@@ -49,8 +50,13 @@ jobs:
           done
       - name: Check first-run server setup in an isolated home
         run: zsh Tests/server-install.zsh
-      - run: |
-          ./dmg.sh
+      - name: Sign the tested app and DMG with the pinned release certificate
+        env:
+          REX_RELEASE_P12: ${{ secrets.REX_RELEASE_P12 }}
+          REX_RELEASE_PASSWORD: ${{ secrets.REX_RELEASE_PASSWORD }}
+        run: zsh -f .github/sign-release.zsh
+      - name: Stage verified DMG
+        run: |
           mkdir dist
           cp ".build/Rex-Projects-$REX_VERSION-$ARCH.dmg" dist/
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -80,5 +86,5 @@ jobs:
           sha256sum "$prefix-arm64.dmg" "$prefix-x86_64.dmg" > SHA256SUMS
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --generate-notes --title "Rex Projects ${GITHUB_REF_NAME#v}" \
-            --notes "macOS 15+. Install Rex Projects, then use Settings → General to download the terminal service on first use if needed. Ad hoc signed, not notarized." \
+            --notes "macOS 15+. Both builds use the Rex Projects Release self-signed certificate and have no Apple notarization. Check SHA256SUMS before installation." \
             "$prefix-arm64.dmg" "$prefix-x86_64.dmg" SHA256SUMS

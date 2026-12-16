@@ -13,7 +13,9 @@ ditto "$app" "$folder/disk/Rex Projects.app"
 ln -s /Applications "$folder/disk/Applications"
 hdiutil create -quiet -fs HFS+ -volname "Rex Projects" -srcfolder "$folder/disk" -format UDZO "$folder/output.dmg"
 identity=${REX_SIGN_IDENTITY:-$(zsh signing.sh)}
-codesign --timestamp=none --sign "$identity" "$folder/output.dmg"
+keychain=()
+if [[ -n ${REX_SIGN_KEYCHAIN:-} ]]; then keychain=(--keychain "$REX_SIGN_KEYCHAIN"); fi
+codesign "${keychain[@]}" --timestamp=none --sign "$identity" "$folder/output.dmg"
 codesign --verify --strict "$folder/output.dmg"
 hdiutil verify -quiet "$folder/output.dmg"
 dest=".build/Rex-Projects-$version-$arch.dmg"

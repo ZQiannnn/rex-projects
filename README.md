@@ -17,10 +17,12 @@
 
 ## 快速开始
 
-1. **安装 Rex Projects。** 在 macOS 15 或更新系统上，从 [GitHub Releases](https://github.com/ZQiannnn/rex-projects/releases) 下载并打开 DMG，将 Rex Projects 拖入「应用程序」。Apple Silicon 选 `arm64`，Intel 选 `x86_64`。如需在本机重新签名，确认安装包来源可信后，退出应用并在终端执行以下命令。
+1. **安装 Rex Projects。** 在 macOS 15 或更新系统上，从 [GitHub Releases](https://github.com/ZQiannnn/rex-projects/releases) 下载并打开 DMG，将 Rex Projects 拖入「应用程序」。Apple Silicon 选 `arm64`，Intel 选 `x86_64`。升级时直接替换原应用，无需重新签名。
+
+   **仅首次打开受阻时**，先核对来源和发布页的 `SHA256SUMS`。确认可信后，可在「系统设置 → 隐私与安全性」点「仍要打开」，也可用以下命令清除应用的全部扩展属性（含下载隔离标记）。
 
    ```sh
-   codesign --force --sign - "/Applications/Rex Projects.app"
+   xattr -cr "/Applications/Rex Projects.app"
    ```
 
 2. **首次打开。** Mac 上只需安装 Rex Projects。若提示初始化终端服务，在「设置 → 通用」按提示联网完成即可。
