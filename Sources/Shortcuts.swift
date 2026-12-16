@@ -146,8 +146,12 @@ extension ProjectsWindow: NSMenuItemValidation {
         } else if id == "paneZoom" {
             model.zoomedBlock = model.zoomedBlock == current.block ? nil : current.block
         } else {
-            let index = id == "previous" ? (i+tabs.count-1)%tabs.count :
-                        id == "next" ? (i+1)%tabs.count : (Int(id.dropFirst(3)) ?? 0)-1
+            let index: Int
+            switch id {
+            case "previous": index = (i + tabs.count - 1) % tabs.count
+            case "next": index = (i + 1) % tabs.count
+            default: index = (Int(id.dropFirst(3)) ?? 0) - 1
+            }
             if tabs.indices.contains(index) { model.open(current.host,session:session,tab:tabs[index]) }
         }
     }
