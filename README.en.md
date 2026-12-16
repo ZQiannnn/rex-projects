@@ -6,6 +6,7 @@
   <p>macOS 15+ · Apple Silicon / Intel · SwiftUI · Ghostty · MIT</p>
 </div>
 
+- **[Project-based workspace](#projects-and-sessions)** — The sidebar groups terminals, Git worktrees and agent sessions by project. Press ⌘P to search by project, branch or task title, then jump to a live terminal or resume a conversation in its original directory.
 - **[Automatic provider switching](#ai-route)** — Manage providers as you would in CC Switch. Auto mode prefers your official subscription and starts new sessions with your chosen API provider when quota runs low.
 - **[IP protection for subscriptions](#egress-protection-and-sandboxing)** — Rex Projects monitors the proxy node for official Claude Code and Codex connections. If the route changes, it pauses the session to prevent direct connections from exposing your public IP.
 - **[One session across devices](#multiple-devices-and-iphone)** — Start a task on your Mac and pick up the same terminal on another Mac or your iPhone.

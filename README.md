@@ -6,6 +6,7 @@
   <p>macOS 15+ · Apple Silicon / Intel · SwiftUI · Ghostty · MIT</p>
 </div>
 
+- **[项目制工作区](#项目与会话)**　侧栏按项目整理终端、Git Worktree 和 Agent 会话。按 ⌘P 搜项目名、分支或任务标题，直接切回正在运行的终端，或在原目录恢复历史对话。
 - **[订阅与 API 供应商自动切换](#ai-route)**　像 CC Switch 一样配置多家供应商。优先用官方订阅，额度不足时，新会话自动切到指定的 API 供应商。
 - **[订阅 IP 出口保护](#出口保护与沙箱)**　持续检查 Claude Code 和 Codex 访问官方服务的代理节点。发现异常就暂停会话，防止直连暴露公网 IP。
 - **[多设备联动](#多设备与-iphone)**　在 Mac 上启动任务，换到另一台 Mac 或 iPhone，接着用同一个终端。
