@@ -101,7 +101,9 @@ except (OSError, ValueError):
             stopped=False
             with gate.session([sys.executable,'-c',probe],os.environ,verify,router=router) as (cmd,env):
                 def check(options):
-                    result=subprocess.run(cmd,env=options,capture_output=True,text=True,timeout=10)
+                    # Python -c resolves session_tools relative to its own cwd.
+                    result=subprocess.run(cmd,env=options,cwd=os.path.dirname(tools.__file__),
+                                          capture_output=True,text=True,timeout=10)
                     self.assertEqual(result.returncode,0,result.stderr)
                     return result.stdout.strip()
                 self.assertEqual(check(env),'ok')
