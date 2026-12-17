@@ -8,13 +8,14 @@ struct Problem: LocalizedError {
 }
 
 enum Command {
-    static func run(_ executable: String, _ args: [String], timeout: Double = 12) throws -> Data {
+    static func run(_ executable: String, _ args: [String], timeout: Double = 12, environment: [String:String] = [:]) throws -> Data {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = args
         process.environment = ProcessInfo.processInfo.environment.filter {
             !$0.key.hasPrefix("REX_") && !["GIT_DIR","GIT_WORK_TREE","GIT_INDEX_FILE"].contains($0.key)
         }
+        process.environment?.merge(environment) { _,new in new }
         process.standardInput = FileHandle.nullDevice
         let pipe = Pipe()
         process.standardOutput = pipe
@@ -171,6 +172,55 @@ struct Catalog: Codable, Equatable {
                 projects.append(Project(path: path, name: branch.map(String.init) ?? URL(fileURLWithPath: path).lastPathComponent, parent: root.path, discovered: true))
             }
             projects.removeAll { $0.parent == root.path && $0.discovered && !found.contains($0.path) }
+        }
+    }
+}
+
+
+// The connected set is the startup allowlist. A saved host is not necessarily
+// connected. Keep the expansion preference even while it is disconnected.
+struct HostLayout {
+    private let defaults:UserDefaults
+    private var known:Set<String>
+    init(_ defaults:UserDefaults = .standard) {
+        self.defaults = defaults
+        known = Set(defaults.stringArray(forKey:"hostLayouts") ?? defaults.stringArray(forKey:"connected") ?? [])
+    }
+
+    mutating func remember(_ host:String) -> Bool {
+        guard !host.isEmpty, known.insert(host).inserted else { return false }
+        return true
+    }
+
+    mutating func replace(_ old:String,with new:String?) {
+        if known.remove(old) != nil, let new { known.insert(new) }
+        persist()
+    }
+
+    func persist() { defaults.set(Array(known),forKey:"hostLayouts") }
+
+    static func folding(_ hosts:[String], except expanded:String?, into collapsed:Set<String>) -> Set<String> {
+        var result = collapsed.union(hosts)
+        if let expanded { result.remove(expanded) }
+        return result
+    }
+}
+
+// Keep the parent row when a worktree is the only open terminal.
+struct ProjectBranch: Identifiable {
+    let root: Project
+    let children: [Project]
+    var id: String { root.path }
+
+    static func tree(_ projects: [Project], showWorktrees: Bool, openPaths: Set<String>?) -> [ProjectBranch] {
+        let children = Dictionary(grouping: projects.filter {
+            showWorktrees && $0.parent != nil && (openPaths?.contains($0.path) ?? true)
+        }, by: \.parent)
+        return projects.compactMap { root in
+            guard root.parent == nil else { return nil }
+            let rows = children[root.path] ?? []
+            guard rows.count > 0 || (openPaths?.contains(root.path) ?? true) else { return nil }
+            return ProjectBranch(root: root, children: rows)
         }
     }
 }

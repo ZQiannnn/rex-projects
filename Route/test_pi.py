@@ -40,6 +40,56 @@ class PiTests(unittest.TestCase):
             self.assertNotIn("fake-secret", str(args) + kw["env"]["REX_PI_PROVIDER"])
             self.assertNotIn("fake-secret", json.dumps(route.summary()))
 
+    def test_local_pi_resume_uses_exact_direct_endpoints_without_changing_provider(self):
+        base = "https://gateway.example:8443"
+        route.save_provider(dict(api_key="fixture", name="Dual", codex_url=base + "/v1", claude_url=base, bypass_proxy=True))
+        route.save_provider(dict(api_key="fixture", name="Unused", codex_url="https://unused.example/v1", bypass_proxy=True))
+        path = Path(os.environ["PI_CODING_AGENT_DIR"]) / "models.json"
+        models = {"providers": {"openai": {"baseUrl": base + "/v1/", "apiKey": "not-exported"},
+                                "anthropic": {"baseUrl": base}}}
+        path.write_text(json.dumps(models))
+        with patch("egress.launch") as launch:
+            for args in [[], ["--session", "abc"], ["-r"]]:
+                route.launch_pi(args)
+                command, kw = launch.call_args
+                self.assertEqual(kw["bypass_url"], (base, base + "/v1"))
+                self.assertEqual(command[1][2:], args)
+                self.assertNotIn("REX_PI_KEY", kw["env"])
+                self.assertNotIn("REX_PI_PROVIDER", kw["env"])
+                self.assertNotIn("not-exported", str(command))
+        self.assertEqual(json.loads(path.read_text()), models)
+        route.save_provider(dict(api_key="fixture", name="Proxy", codex_url=base + "/other", bypass_proxy=False))
+        self.assertEqual(route.local_pi_direct_urls(), ())
+
+    def test_local_pi_does_not_expand_direct_access(self):
+        route.save_provider(dict(api_key="fixture", name="Allowed", codex_url="https://gateway.example:8443/v1", bypass_proxy=True))
+        route.save_provider(dict(api_key="fixture", name="Protected", codex_url="https://api.openai.com/v1",
+                                 claude_url="https://api.anthropic.com", bypass_proxy=True))
+        route.save_provider(dict(api_key="fixture", name="Proxy", codex_url="https://proxy.example/v1", bypass_proxy=False))
+        path = Path(os.environ["PI_CODING_AGENT_DIR"]) / "models.json"
+        for url in ["https://gateway.example/v1", "https://gateway.example:8443/other",
+                    "https://other.example:8443/v1", "http://gateway.example:8443/v1",
+                    "https://api.openai.com/v1", "https://api.anthropic.com", "https://proxy.example/v1"]:
+            path.write_text(json.dumps({"providers": {"custom": {"baseUrl": url}}}))
+            self.assertEqual(route.local_pi_direct_urls(), (), url)
+        for raw in ["{", "[]", '{"providers": []}', '{"providers": {"p": null}}']:
+            path.write_text(raw)
+            self.assertEqual(route.local_pi_direct_urls(), ())
+
+    def test_pi_proxy_warning_is_scoped_and_preserves_options(self):
+        quiet = "--disable-warning=UNDICI-EHPA"
+        existing = '--max-old-space-size=4096 --require="/tmp/file with spaces.js"'
+        with patch.dict(os.environ, {"NODE_OPTIONS": existing}), patch("egress.launch") as launch:
+            for args in ([], ["--session", "abc"], ["-r"]):
+                route.launch_pi(args)
+                env = launch.call_args.kwargs["env"]
+                self.assertEqual(env["NODE_USE_ENV_PROXY"], "1")
+                self.assertEqual(env["NODE_OPTIONS"], existing + " " + quiet)
+                self.assertEqual(os.environ["NODE_OPTIONS"], existing)
+            os.environ["NODE_OPTIONS"] = quiet
+            route.launch_pi([])
+            self.assertEqual(launch.call_args.kwargs["env"]["NODE_OPTIONS"], quiet)
+
     def test_discovery(self):
         seen = []
         class Models(BaseHTTPRequestHandler):

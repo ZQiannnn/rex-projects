@@ -605,6 +605,43 @@ def render_statusline():
     render_quota_line()
 
 
+def local_pi_direct_urls():
+    """Intersect Pi's configured base URLs with explicit Rex direct rules."""
+    import clearpath_gate
+    directory = Path(os.getenv("PI_CODING_AGENT_DIR") or Path.home() / ".pi/agent")
+    models = read_json(directory / "models.json", {})
+    entries = models.get("providers") if isinstance(models, dict) else None
+    if not isinstance(entries, dict):
+        return ()
+    bases = {item["baseUrl"].strip().rstrip("/") for item in entries.values()
+             if isinstance(item, dict) and isinstance(item.get("baseUrl"), str)}
+    if not bases:
+        return ()
+    # Match the full URL before translating to CONNECT host/port. A second
+    # provider requiring the proxy on the same origin must not be overridden.
+    rules = read_json(providers_path(), {})
+    rows = rules.get("providers") if isinstance(rules, dict) else None
+    if not isinstance(rows, list):
+        return ()
+    direct, proxied = {}, set()
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        for field in ("codex_url", "claude_url"):
+            try:
+                url = checked_url(row.get(field, ""), field)
+                if not url:
+                    continue
+                origin, = clearpath_gate.direct_endpoints((url,))
+            except ValueError:
+                continue
+            if row.get("bypass_proxy") is not True:
+                proxied.add(origin)
+            elif url in bases:
+                direct[url] = origin
+    return tuple(sorted(url for url, origin in direct.items() if origin not in proxied))
+
+
 def launch_pi(args):
     import egress
     try:
@@ -618,12 +655,19 @@ def launch_pi(args):
     if args and args[0] in ("--version", "-v", "--help", "-h"):
         os.execve(binary, [binary, *args], env)
     env["NODE_USE_ENV_PROXY"] = "1"
+    # Node 22 prints this experimental notice over Pi's interactive prompt.
+    # Keep the proxy enabled and leave all other Node diagnostics alone.
+    quiet = "--disable-warning=UNDICI-EHPA"
+    options = env.get("NODE_OPTIONS", "")
+    if quiet not in options.split():
+        env["NODE_OPTIONS"] = f"{options} {quiet}".strip()
     if args and args[0] in ("install","remove","uninstall","update","list","config","auth","mcp"):
         egress.launch(binary, args, agent="pi", env=env)
         return
     if config["pi"] == "local":
         extension = str(Path(__file__).with_name("pi-provider.mjs"))
-        egress.launch(binary, ["-e", extension, *args], agent="pi", env=env)
+        egress.launch(binary, ["-e", extension, *args], agent="pi", env=env,
+                      bypass_url=local_pi_direct_urls() or None)
         return
     row = selected_provider("pi", config)
     urls = provider_urls(row, "pi")

@@ -31,6 +31,7 @@ extension Rex {
             let stream = Process()
             stream.executableURL = URL(fileURLWithPath:executable)
             stream.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("REX_") }
+            stream.environment?.merge(TailnetRoutes.shared.environment(host)) { _,new in new }
             stream.arguments = ["--autostart=false","--timeout","5s"] + (host.isEmpty ? [] : ["-S",host])
                 + ["events","--all","--json"]
             let pipe = Pipe()

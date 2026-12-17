@@ -12,21 +12,22 @@ private struct Line: View {
     var isHome = false
     var agent: AgentMark? = nil
     var loading = false
+    var inset: CGFloat = 0
     var close: (() -> Void)? = nil
     var action: () -> Void
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 7) {
-                if isProject { ProjectMark(name:title,tint:color,isHome:isHome) }
+            HStack(spacing: 8) {
+                if isProject { ProjectMark(name:title,tint:color,isHome:isHome,size:20) }
                 else if let agent { AgentIcon(mark:agent,size:14).frame(width:17) }
                 else { Image(systemName: icon).font(.system(size:12)).foregroundStyle(color).frame(width: 17) }
                 VStack(alignment:.leading,spacing:1) {
                     Group {
                         if agent != nil { AgentTitle(title:title,loading:loading) }
                         else { Text(title) }
-                    }.font(.system(size:CGFloat(fontSize) - (small ? 0.5 : 0),weight:.regular))
-                        .foregroundStyle(.primary.opacity(small ? 0.84 : 0.95))
+                    }.font(.system(size:CGFloat(fontSize) - (small ? 0.5 : 0), weight: isProject ? .medium : .regular))
+                        .foregroundStyle(.primary.opacity(small ? 0.79 : 0.92))
                         .lineLimit(1).truncationMode(.middle)
                     if let subtitle { Text(subtitle).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle) }
                 }
@@ -34,7 +35,8 @@ private struct Line: View {
                 if hover && close != nil { Color.clear.frame(width:19,height:1) }
                 else if let detail { Text(detail).font(.caption).foregroundStyle(.secondary) }
             }
-            .padding(.horizontal,5).frame(height: subtitle != nil ? 37 : small ? 24 : 27)
+            .padding(.leading, 5 + inset).padding(.trailing, 5)
+            .frame(height: subtitle != nil ? 37 : small ? 25 : 29)
             .background(.primary.opacity(hover ? 0.09 : 0),in: RoundedRectangle(cornerRadius: 6))
             .contentShape(Rectangle())
         }.buttonStyle(.plain)
@@ -50,6 +52,30 @@ private struct Line: View {
     }
 }
 
+private struct HostAnchor: Hashable { let host: String }
+
+// Keep the tree eager so that offscreen terminal IDs remain reachable from the Agent list.
+// Only the header moves, clamped to its own section so the next host pushes it away.
+private struct HostSection<Header: View, Rows: View>: View {
+    @ViewBuilder let header: () -> Header
+    @ViewBuilder let rows: () -> Rows
+    private let height: CGFloat = 34
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Color.clear.frame(height: height)
+            rows()
+        }
+        .overlay {
+            GeometryReader { proxy in
+                let top = proxy.frame(in: .scrollView).minY
+                header().frame(height: height).background(Ink.rail)
+                    .offset(y: min(max(0, -top), max(0, proxy.size.height - height)))
+            }
+        }
+    }
+}
+
 struct Sidebar: View {
     @ObservedObject var m: Model
     @AppStorage("showProjectWorktrees") private var showWorktrees = true
@@ -57,35 +83,24 @@ struct Sidebar: View {
     @State private var query = ""
     @State private var agentQuery = ""
     @State private var locatedTab: String?
+    @State private var hostSelection: String?
+    @State private var activeOnly = false
+    @State private var sectionHeights: [String: CGFloat] = [:]
     @State private var network = false
+    @State private var editingHost:Rex.SavedHost?
     @State private var hovered: String?
     @FocusState private var searching: Bool
     @State private var dropTarget = false
     var body: some View {
         let list = m.agentList
         let matches = list.matching(agentQuery)
-        let history = agentsView ? AgentHistory.rows(m.history,projects:m.catalog.projects,live:list.entries,query:agentQuery) : []
+        let history = agentsView ? m.historyRows(live:list.entries,query:agentQuery) : []
         let search = agentsView ? $agentQuery : $query
         VStack(spacing: 0) {
             HStack {
                 Color.clear.frame(width:70,height:1)
                 Spacer()
                 if m.busy && m.closing == nil { ProgressView().controlSize(.small) }
-                if !agentsView {
-                    Button { showWorktrees.toggle() } label: {
-                        Image(systemName:"arrow.triangle.branch")
-                            .font(.system(size:12,weight:.medium))
-                            .foregroundStyle(showWorktrees ? Ink.mint : Color.secondary)
-                            .frame(width:24,height:22)
-                            .background(Ink.mint.opacity(showWorktrees ? 0.13 : 0),in:RoundedRectangle(cornerRadius:5))
-                            .frame(width:38,height:33)
-                            .contentShape(Rectangle())
-                    }
-                    .help(showWorktrees ? L("隐藏项目树中的 Worktree") : L("显示项目树中的 Worktree"))
-                    .padding(.trailing,-7) // Expand into the gap without moving the icon or adjacent buttons.
-                    .accessibilityLabel(L("显示项目树中的 Worktree"))
-                    .accessibilityAddTraits(showWorktrees ? .isSelected : [])
-                }
                 Button { m.selected = nil } label: { Image(systemName:"square.grid.2x2") }.help(L("工作区首页") + "   ⇧⌘H")
                 Button { m.refresh(full:true); m.refreshHistory() } label: { Image(systemName:"arrow.clockwise") }
                     .help(L("刷新项目和会话")).keyboardShortcut("r")
@@ -101,7 +116,7 @@ struct Sidebar: View {
                         if agentsView {
                             if let entry = matches.first { m.openAgent(entry); searching = false }
                             else if let row = history.first {
-                                m.open("",project:row.project,launch:row.session.launch,resumeID:row.id)
+                                m.open(row.host,project:row.project,launch:row.session.launch,resumeID:row.id)
                                 searching = false
                             }
                         } else if let group = m.results(for:query).first {
@@ -143,11 +158,11 @@ struct Sidebar: View {
                     .dropDestination(for:URL.self) { urls,_ in
                         let dirs = urls.filter { $0.isFileURL && (try? $0.resourceValues(forKeys:[.isDirectoryKey]).isDirectory) == true }
                         m.change { c in dirs.forEach { c.add($0) } }
-                        if !dirs.isEmpty { agentsView = false; query = ""; m.scan() }
+                        if !dirs.isEmpty { agentsView = false; query = ""; activeOnly = false; m.scan() }
                         return !dirs.isEmpty
                     } isTargeted: { dropTarget = $0 }
                     if !agentsView {
-                        Agents(m:m,availableHeight:area.size.height)
+                        Agents(m:m,availableHeight:area.size.height,entries:list.entries)
                     }
                 }
             }
@@ -164,6 +179,13 @@ struct Sidebar: View {
                             Label(host, systemImage:m.connected.contains(host) ? "checkmark.circle.fill" : "circle")
                         }
                     }
+                    if !m.hosts.isEmpty {
+                        Menu(L("管理主机")) {
+                            ForEach(m.hosts,id:\.self) { host in
+                                Menu(host) { hostActions(host) }
+                            }
+                        }
+                    }
                     Button(L("添加远程 Mac…")) { network = true }
                 } label: { Label(L("主机"),systemImage:"network") }.menuStyle(.borderlessButton).fixedSize()
             }.padding(.horizontal,15).frame(height:32)
@@ -177,6 +199,7 @@ struct Sidebar: View {
             if agentsView && !Set(old).isSubset(of:Set(new)) { m.refreshHistory() }
         }
         .onChange(of:m.sidebarSearchRequest) { _,_ in globalSearch() }
+        .sheet(item:$editingHost) { HostEditor(m:m,original:$0) }
         .sheet(isPresented:$network) { NetworkSettings(m:m) }
         .task {
             var tick = 0
@@ -197,6 +220,8 @@ struct Sidebar: View {
 
     private func reveal(_ entry:AgentEntry) {
         query = ""
+        activeOnly = false
+        hostSelection = m.allHosts.count > 1 ? entry.host : nil
         var keys = [entry.host]
         if let project = entry.project {
             keys.append(entry.host + "|" + project.path)
@@ -210,25 +235,76 @@ struct Sidebar: View {
         locatedTab = entry.host + "|" + entry.tab.id
     }
 
+    @ViewBuilder private var searchResults: some View {
+        let groups = m.results(for:query)
+        if groups.isEmpty { Text(L("没有匹配的项目或会话")).font(.callout).foregroundStyle(.secondary).padding(10) }
+        ForEach(groups) { group in
+            Line(icon:"folder",title:group.project.name,color:Ink.accent(group.project,in:m.catalog.projects),
+                 subtitle:group.host.isEmpty ? (group.project.path as NSString).abbreviatingWithTildeInPath : group.host,
+                 isProject:true,isHome:group.project.usesHomeIcon(local:group.host.isEmpty)) {
+                m.open(group.host,project:group.project)
+            }
+            SessionRows(m:m,group:group,showHistory:true,compact:true)
+        }
+    }
+
     private var projectTree: some View {
-        ScrollViewReader { reader in
-            ScrollView {
-                VStack(alignment:.leading,spacing:1) {
-                    if query.isEmpty {
-                        ForEach(m.allHosts,id:\.self) { host in section(host) }
-                    } else {
-                        let groups = m.results(for:query)
-                        if groups.isEmpty { Text(L("没有匹配的项目或会话")).font(.callout).foregroundStyle(.secondary).padding(10) }
-                        ForEach(groups) { group in
-                            Line(icon:"folder",title:group.project.name,color:Ink.accent(group.project,in:m.catalog.projects),
-                                 subtitle:group.host.isEmpty ? (group.project.path as NSString).abbreviatingWithTildeInPath : group.host,
-                                 isProject:true,isHome:group.project.usesHomeIcon(local:group.host.isEmpty)) {
-                                m.open(group.host,project:group.project)
+        let hosts = m.allHosts
+        return ScrollViewReader { reader in
+            VStack(spacing: 0) {
+                if hosts.count > 1 && query.isEmpty {
+                    HostNavigation(hosts: hosts, selection: hostSelection,
+                                   online: Set(m.snapshots.keys).subtracting(m.errors.keys),
+                                   activeOnly: $activeOnly, showWorktrees: $showWorktrees) { host in
+                        searching = false
+                        hostSelection = host
+                        if let host, m.collapsed.contains(host) { m.fold(host) }
+                        Task { @MainActor in
+                            await Task.yield()
+                            withAnimation(.easeOut(duration: 0.16)) {
+                                reader.scrollTo(HostAnchor(host: host ?? ""), anchor: .top)
                             }
-                            SessionRows(m:m,group:group,showHistory:true,compact:true)
                         }
                     }
-                }.padding(8)
+                }
+                GeometryReader { area in
+                    ScrollView {
+                        if query.isEmpty {
+                            VStack(alignment: .leading, spacing: 0) {
+                                ForEach(hosts, id: \.self) { host in
+                                    section(host)
+                                        .id(HostAnchor(host: host))
+                                        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: {
+                                            sectionHeights[host] = $0
+                                        }
+                                }
+                                // Supply just enough room to align a short final group with the top.
+                                if let target = hostSelection, !target.isEmpty, shown(target) {
+                                    let tail = hosts.drop { $0 != target }.reduce(CGFloat(0)) { $0 + (sectionHeights[$1] ?? 0) }
+                                    Color.clear.frame(height: max(0, area.size.height - tail))
+                                }
+                            }
+                        } else {
+                            VStack(alignment: .leading, spacing: 1) { searchResults }.padding(8)
+                        }
+                    }
+                }
+            }
+            .onChange(of: hosts) { _, updated in
+                if let hostSelection, !updated.contains(hostSelection) { self.hostSelection = nil }
+                sectionHeights = sectionHeights.filter { updated.contains($0.key) }
+                if updated.count < 2 { activeOnly = false; hostSelection = nil }
+            }
+            .onChange(of: activeOnly) { _,_ in
+                guard locatedTab == nil else { return }
+                hostSelection = nil
+                reader.scrollTo(HostAnchor(host: ""), anchor: .top)
+            }
+            .task(id:m.restoredSelection) {
+                guard !agentsView, let pane = m.restoredSelection else { return }
+                await Task.yield()
+                guard !Task.isCancelled else { return }
+                reader.scrollTo(pane.host + "|" + pane.tab)
             }
             .task(id:locatedTab) {
                 guard let id = locatedTab else { return }
@@ -240,8 +316,7 @@ struct Sidebar: View {
         }
     }
 
-    func matches(_ s: String) -> Bool { query.isEmpty || s.localizedCaseInsensitiveContains(query) }
-    func shown(_ key:String) -> Bool { !query.isEmpty || !m.collapsed.contains(key) }
+    func shown(_ key:String) -> Bool { !m.collapsed.contains(key) }
     func disclosure(_ key:String, enabled:Bool) -> some View {
         Button { m.fold(key) } label: {
             Image(systemName: shown(key) ? "chevron.down" : "chevron.right")
@@ -249,65 +324,132 @@ struct Sidebar: View {
                 .frame(width:16,height:24).contentShape(Rectangle())
         }.buttonStyle(.plain).opacity(enabled ? 1 : 0).disabled(!enabled)
     }
-    @ViewBuilder func section(_ host:String) -> some View {
+    @ViewBuilder private func hostActions(_ host:String) -> some View {
+        Button(L("编辑主机…")) {
+            Task {
+                do {
+                    let saved = try await Task.detached { try Rex().savedHosts() }.value
+                    guard let item = saved.first(where:{ $0.label == host }) else { throw Problem(L("找不到主机")) }
+                    editingHost = item
+                } catch { m.notice = error.localizedDescription }
+            }
+        }.disabled(m.busy)
+        if m.connected.contains(host) {
+            if m.errors[host] != nil { Button(L("重新连接")) { m.reconnect(host) } }
+            Button(L("断开连接")) { m.toggleHost(host) }.disabled(m.busy)
+        } else {
+            Button(L("连接主机")) { m.toggleHost(host) }.disabled(m.busy)
+        }
+        Divider()
+        Button(L("删除主机…"),role:.destructive) { m.removeHost(host) }.disabled(m.busy)
+    }
+
+    @ViewBuilder private func hostMenu(_ host: String) -> some View {
+        if !m.connected.isEmpty {
+            Button(L("只展开此主机")) { hostSelection = host; m.foldHosts(except: host) }
+            Button(L("展开所有主机")) { m.expandHosts() }
+            Button(L("收起所有主机")) { hostSelection = nil; m.foldHosts() }
+            Divider()
+        }
+        if !host.isEmpty { hostActions(host) }
+        else { Button(L("Tailscale 与手机配对…")) { network = true } }
+        if host.isEmpty && !m.catalog.hidden.isEmpty {
+            Button(L("显示已隐藏的 Worktree")) { m.change { $0.hidden.removeAll() }; m.scan() }
+        }
+    }
+
+    private func hostHeader(_ host: String, count: Int) -> some View {
+        let name = host.isEmpty ? HostPicker.localName : host
+        let online = m.snapshots[host] != nil && m.errors[host] == nil
+        return HStack(spacing: 6) {
+            Button {
+                if hostSelection == host { hostSelection = nil }
+                m.fold(host)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: shown(host) ? "chevron.down" : "chevron.right")
+                        .font(.system(size: 9, weight: .medium)).frame(width: 12)
+                    Image(systemName: host.isEmpty ? "desktopcomputer" : "network")
+                    Text(verbatim: name).lineLimit(1).truncationMode(.middle).help(name)
+                    Text("\(count)").font(.system(size: 11)).monospacedDigit().foregroundStyle(.white.opacity(0.49)).fixedSize().padding(.leading, 2)
+                    Spacer(minLength: 2)
+                    if m.isConnecting(host) {
+                        HStack(spacing: 4) {
+                            ProgressView().controlSize(.mini).accessibilityHidden(true)
+                            Text(L("连接中…")).font(.system(size: 10.5))
+                        }.fixedSize()
+                    } else {
+                        Circle().fill(online ? Ink.mint : Color.secondary).frame(width: 6, height: 6)
+                            .help(online ? L("Rex 在线") : L("未连接"))
+                    }
+                }.frame(height: 34).contentShape(Rectangle())
+            }.buttonStyle(.plain)
+            if host.isEmpty && m.connected.isEmpty {
+                ProjectFilters(activeOnly: $activeOnly, showWorktrees: $showWorktrees)
+            }
+            Menu { hostMenu(host) } label: {
+                Image(systemName: "ellipsis").font(.system(size: 10)).foregroundStyle(.white.opacity(0.5)).frame(width: 22, height: 24).contentShape(Rectangle())
+            }.menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize()
+                .accessibilityLabel(L("管理主机")).help(L("管理主机"))
+        }
+        .font(.system(size: 11.5, weight: .medium)).foregroundStyle(.white.opacity(0.65))
+        .padding(.horizontal, 12).overlay(alignment: .bottom) { Color.white.opacity(0.045).frame(height: 1) }
+        .contextMenu { hostMenu(host) }
+    }
+
+    private func section(_ host: String) -> some View {
         let projects = host.isEmpty ? m.catalog.projects : m.remotes[host]?.projects ?? []
         let snapshot = m.snapshots[host]
-        let extra = (snapshot?.sessions ?? []).filter { s in !projects.contains { s.label.hasSuffix($0.suffix) } && matches(s.label) }
-        HStack(spacing:5) {
-            Image(systemName:shown(host) ? "chevron.down" : "chevron.right").font(.system(size:9,weight:.medium)).frame(width:12)
-            Image(systemName:host.isEmpty ? "desktopcomputer" : "network")
-            Text(host.isEmpty ? (Host.current().localizedName ?? L("本机")) : host).lineLimit(1)
-            Spacer()
-            Circle().fill(snapshot != nil ? Ink.mint : Color.secondary).frame(width:7,height:7)
-                .help(snapshot != nil ? L("Rex 在线") : L("未连接"))
-        }.font(.system(size:11.5,weight:.medium)).foregroundStyle(.secondary).padding(.vertical,5).padding(.trailing,8)
-        .contentShape(Rectangle()).onTapGesture { m.fold(host) }
-        .accessibilityAddTraits(.isButton)
-        .contextMenu {
-            if host.isEmpty && !m.catalog.hidden.isEmpty {
-                Button(L("显示已隐藏的 Worktree")) { m.change { $0.hidden.removeAll() }; m.scan() }
-            }
+        let connecting = m.isConnecting(host)
+        let open = activeOnly ? Set(projects.filter { snapshot?.session($0)?.tabs?.isEmpty == false }.map(\.path)) : nil
+        let branches = ProjectBranch.tree(projects, showWorktrees: showWorktrees, openPaths: open)
+        let extra = (snapshot?.sessions ?? []).filter { s in
+            (!activeOnly || s.tabs?.isEmpty == false) && !projects.contains { s.label.hasSuffix($0.suffix) }
         }
-        if shown(host) {
-          VStack(alignment:.leading,spacing:1) {
-            if let error = m.errors[host] {
-                Button(L("重新连接")) {
-                    m.refresh(full:true)
-                }.help(error).padding(.leading,20)
-            }
-            if !host.isEmpty && snapshot != nil && m.remotes[host] == nil {
-                Text(L("未读取到远端项目，仅显示会话")).font(.caption).foregroundStyle(.secondary).padding(.leading,20)
-            }
-            ForEach(projects.filter { $0.parent == nil }) { p in
-                let children = showWorktrees ? projects.filter { $0.parent == p.path } : []
-                let visible = children.filter { matches($0.name + " " + $0.path) }
-                if matches(p.name + " " + p.path) || !visible.isEmpty {
-                    projectRow(host,p,children)
-                    if shown(host + "|" + p.path) {
-                        ForEach(matches(p.name + " " + p.path) ? children : visible) { child in
-                            projectRow(host,child,[]).padding(.leading,21)
+        return HostSection {
+            hostHeader(host, count: branches.count)
+        } rows: {
+            if shown(host) {
+                VStack(alignment:.leading,spacing:1) {
+                    if let error = m.errors[host] {
+                        Button(L("重新连接")) {
+                            m.reconnect(host)
+                        }.help(error).padding(.leading,20)
+                    }
+                    if !host.isEmpty && !connecting && snapshot != nil && m.remotes[host] == nil {
+                        Text(L("未读取到远端项目，仅显示会话")).font(.caption).foregroundStyle(.secondary).padding(.leading,20)
+                    }
+                    if activeOnly && branches.isEmpty && extra.isEmpty && !connecting && m.errors[host] == nil {
+                        Text(L("没有打开的终端")).font(.caption).foregroundStyle(.secondary).padding(.leading, 20).frame(height: 26)
+                    }
+                    ForEach(branches) { branch in
+                        projectRow(host, branch.root, branch.children)
+                        if shown(host + "|" + branch.root.path) {
+                            ForEach(branch.children) { child in
+                                projectRow(host,child,[]).padding(.leading,21)
+                            }
                         }
                     }
-                }
+                    if !extra.isEmpty {
+                        Text(L("其他会话")).font(.caption).foregroundStyle(.secondary).padding(.leading,18).padding(.top,12)
+                        ForEach(extra) { s in
+                            Line(icon:"rectangle.stack",title:s.label,color:.secondary) { m.open(host,session:s) }.padding(.leading,14)
+                            tabs(host,s)
+                        }
+                    }
+                    if host.isEmpty && projects.allSatisfy({ $0.isHome }) && !activeOnly {
+                        Button { m.add() } label: {
+                            HStack(spacing:7) {
+                                AddProjectIcon()
+                                Text(L("添加目录或拖入文件夹")).font(.callout)
+                            }.padding(10).frame(maxWidth:.infinity)
+                                .background(Ink.mint.opacity(0.06),in:RoundedRectangle(cornerRadius:8))
+                        }.buttonStyle(.plain).padding(6)
+                    }
+                }.padding(.leading,17).padding(.vertical, 2)
+                .overlay(alignment:.leading) { Rectangle().fill(Ink.seam).frame(width:1).padding(.leading,11) }
+                .padding(.horizontal, 8)
             }
-            if !extra.isEmpty {
-                Text(L("其他会话")).font(.caption).foregroundStyle(.secondary).padding(.leading,18).padding(.top,12)
-                ForEach(extra) { s in
-                    Line(icon:"rectangle.stack",title:s.label,color:.secondary) { m.open(host,session:s) }.padding(.leading,14)
-                    tabs(host,s)
-                }
-            }
-            if host.isEmpty && projects.allSatisfy({ $0.isHome }) && query.isEmpty {
-                Button { m.add() } label: {
-                    HStack(spacing:7) {
-                        AddProjectIcon()
-                        Text(L("添加目录或拖入文件夹")).font(.callout)
-                    }.padding(10).frame(maxWidth:.infinity)
-                        .background(Ink.mint.opacity(0.06),in:RoundedRectangle(cornerRadius:8))
-                }.buttonStyle(.plain).padding(6)
-            }
-          }.padding(.leading,15)
-           .overlay(alignment:.leading) { Rectangle().fill(Ink.seam).frame(width:1).padding(.leading,6) }
         }
     }
 
@@ -323,6 +465,7 @@ struct Sidebar: View {
         let session = m.snapshots[host]?.session(p)
         let peers = host.isEmpty ? m.catalog.projects : m.remotes[host]?.projects ?? []
         let duplicate = peers.contains { $0.parent == p.parent && $0.name == p.name && $0.path != p.path }
+        let current = session != nil && m.selected?.host == host && m.selected?.session == session?.id
         let related = ([p] + children).flatMap { m.snapshots[host]?.session($0)?.tabs ?? [] }
         HStack(spacing:0) {
             if session != nil || !children.isEmpty { disclosure(key,enabled:true) }
@@ -335,9 +478,15 @@ struct Sidebar: View {
             }
             Menu { launchMenu(host,p) } label: { Image(systemName:"plus") }
                 .menuIndicator(.hidden).menuStyle(.borderlessButton).fixedSize().help(L("新建标签"))
-                .opacity(hovered == key || (m.selected?.session == session?.id && session != nil) ? 1 : 0)
+                .opacity(hovered == key ? 1 : 0)
+                .overlay {
+                    if hovered != key, let count = session?.tabs?.count, count > 0 {
+                        Text("\(count)").font(.system(size:11)).monospacedDigit()
+                            .foregroundStyle(.secondary).fixedSize().allowsHitTesting(false)
+                    }
+                }
         }.padding(.trailing,5)
-        .background(.white.opacity(session != nil && m.selected?.session == session?.id ? 0.08 : 0),in:RoundedRectangle(cornerRadius:6))
+        .background(Ink.mint.opacity(current && !shown(key) ? 0.10 : 0),in:RoundedRectangle(cornerRadius:6))
         .contentShape(Rectangle())
         .onHover { inside in if inside { hovered = key } else if hovered == key { hovered = nil } }
         .help(p.path)
@@ -370,10 +519,9 @@ struct Sidebar: View {
         ForEach(s.tabs ?? []) { tab in
             let selected = m.selected?.host == host && m.selected?.session == s.id && m.selected?.tab == tab.id
             let block = selected ? m.selected?.block : nil
-            let name = tab.foregroundAgent(in:block)
-            let mark = name.flatMap { AgentMark(rawValue:$0.lowercased()) }
-            Line(icon:"terminal",title:s.agentTitle(tab),color:.secondary,small:true,detail:indicator([tab]),agent:mark,
-                 loading:!agentsView && tab.agentWorking(in:block),close:{
+            let mark = tab.agentMark(in: block)
+            Line(icon:"terminal",title:s.agentTitle(tab,in:block),color:.secondary,small:true,detail:indicator([tab]),agent:mark,
+                 loading:!agentsView && tab.agentWorking(in:block),inset:41,close:{
                 m.closeFromSidebar(host,session:s,tab:tab)
             }) {
                 m.open(host,session:s,tab:tab)
@@ -384,7 +532,7 @@ struct Sidebar: View {
             }
                 .help(s.agentTitle(tab))
                 .background(Ink.mint.opacity(locatedTab == host + "|" + tab.id ? 0.24 : selected ? 0.11 : 0),
-                            in:RoundedRectangle(cornerRadius:6)).padding(.leading,37)
+                            in:RoundedRectangle(cornerRadius:6))
                 .id(host + "|" + tab.id)
         }
     }

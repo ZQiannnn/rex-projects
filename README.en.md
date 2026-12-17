@@ -1,23 +1,23 @@
 <div align="center">
   <img src="docs/images/icon.png" width="98" alt="Rex Projects">
   <h1>Rex Projects</h1>
-  <p><strong>Rex, extended for Claude Code and Codex. A project-based terminal for macOS.</strong></p>
+  <p><strong>Rex, extended. A project-based macOS terminal for Claude Code, Codex and Pi.</strong></p>
   <p><a href="README.md">简体中文</a> · English</p>
   <p>macOS 15+ · Apple Silicon / Intel · SwiftUI · Ghostty · MIT</p>
 </div>
 
-- **[Project-based workspace](#projects-and-sessions)** — The sidebar groups terminals, Git worktrees and agent sessions by project. Press ⌘P to search by project, branch or task title, then jump to a live terminal or resume a conversation in its original directory.
-- **[Automatic provider switching](#ai-route)** — Manage providers as you would in CC Switch. Auto mode prefers your official subscription and starts new sessions with your chosen API provider when quota runs low.
-- **[IP protection for subscriptions](#egress-protection-and-sandboxing)** — Rex Projects monitors the proxy node for official Claude Code and Codex connections. If the route changes, it pauses the session to prevent direct connections from exposing your public IP.
-- **[One session across devices](#multiple-devices-and-iphone)** — Start a task on your Mac and pick up the same terminal on another Mac or your iPhone.
+- **[Project-based workspace](#projects-and-sessions)** — Keep terminals, Git worktrees and agent conversations together. Press ⌘P to find a project, branch or task across Macs and jump to its pane.
+- **[Automatic provider switching](#ai-route)** — Manage providers as in CC Switch. Claude and Codex can each use a subscription first and switch new sessions to an API provider when quota runs low. Pi can combine models from both endpoints of one provider.
+- **[IP protection for subscriptions](#egress-protection-and-sandboxing)** — Monitor the proxy path to official Claude Code and Codex services. Protected sessions pause when the trusted route changes and resume once it passes verification.
+- **[One session across devices](#multiple-devices-and-iphone)** — Start on one Mac and use the same terminal from another Mac or an iPhone. Files and processes stay on the original host.
 
 ![Rex Projects home with Claude, Codex and Pi grouped by project](docs/images/home-en.png)
 
-[Quick start](#quick-start) · [Projects and sessions](#projects-and-sessions) · [Terminal and shortcuts](#terminal-and-shortcuts) · [AI Route](#ai-route) · [Egress protection and sandboxing](#egress-protection-and-sandboxing) · [Multiple devices and iPhone](#multiple-devices-and-iphone)
+[Quick start](#quick-start) · [Projects and sessions](#projects-and-sessions) · [Agents and history](#agents-and-history) · [Terminal and shortcuts](#terminal-and-shortcuts) · [AI Route](#ai-route) · [Egress protection and sandboxing](#egress-protection-and-sandboxing) · [Multiple devices and iPhone](#multiple-devices-and-iphone)
 
 ## Quick start
 
-1. **Install Rex Projects.** On macOS 15 or later, download the DMG for Apple Silicon (`arm64`) or Intel (`x86_64`) from [GitHub Releases](https://github.com/ZQiannnn/rex-projects/releases). Drag Rex Projects to Applications. To update, replace the previous app without re-signing it.
+1. **Install Rex Projects.** Download the DMG for Apple Silicon (`arm64`) or Intel (`x86_64`) from the [latest release](https://github.com/ZQiannnn/rex-projects/releases/latest). Open it and drag Rex Projects to Applications.
 
    **Only if macOS blocks the first launch**, check the source and the release’s `SHA256SUMS`. Once you trust the download, choose **System Settings → Privacy & Security → Open Anyway** or run the command below to clear all extended attributes from the app, including its quarantine flag.
 
@@ -25,7 +25,7 @@
    xattr -cr "/Applications/Rex Projects.app"
    ```
 
-2. **Open the app.** Rex Projects is the only app you need on your Mac. If prompted, complete the one-time terminal setup in Settings → General while online.
+2. **Open the app.** Rex Projects is the only app you need on your Mac. If Rex Server is missing, complete the one-time setup in Settings → General while online. The app downloads and checks the official disk image, extracts the server and verifies its signature.
 3. **Open your first project.** Press ⌘O or drop a folder into the sidebar. Click it to open a login zsh with your own prompt, environment and aliases. Git enables worktree discovery. The app includes Ghostty, its font and a private Python runtime for AI Route.
 4. **Add agents as needed.** Install Claude Code, Codex or Pi on the Mac that will run the command. Use a native account or configure an API provider. Pi also requires Node.js. Press ⌘, to check installed tools, change languages or enable launch at login in General. The terminal works without agents.
 
@@ -35,18 +35,31 @@
 
 ## Projects and sessions
 
-Yesterday you asked Codex to work on keyboard shortcuts. Today you only remember the project. Press **⌘P**, type `atlas keyboard` and jump back to the live tab or resume the saved conversation in its original directory. On another Mac, you can reconnect to the same running terminal.
+Press **⌘P** and type `atlas keyboard` to find “Add keyboard navigation” in atlas. Combine a host, project, path, branch, agent or task title in the same search. Click the project to reuse its terminal or the task to jump to its pane.
 
-| Goal | How it works |
+| Goal | Action |
 | --- | --- |
-| Get back to work | Click a project to reuse its terminal. Paths distinguish identical names. The grid button returns home. The ＋ beside a project always creates a tab. |
-| Work on separate branches | Git worktrees appear under their repository, each with its own directory and session. Right-click a local repository to create a branch and worktree from HEAD. This writes to the repository and the new directory. |
-| Organize the sidebar | Click the branch icon at the top of the sidebar to show or hide all worktrees in the project tree. The app remembers your choice. Collapse hosts, projects and branches independently. Reorder, rename or remove projects, and hide worktrees. Right-click the local host to restore hidden entries. Removing an entry leaves files and active sessions intact. |
-| Close a tab | Hover over a session in the project tree and click ×. This closes the whole tab, including its panes. Active jobs prompt for confirmation. |
-| Find a conversation | ⌘P searches names, paths, branches, agents and titles together. Click a live row to switch tabs. Expand the clock to see history and resume by ID. Right-click a tab or an agent to set or restore its automatic title. |
-| See what needs attention | Press ⌥⌘2 to group agents across connected hosts by status. Click a task to focus its pane. Below the live groups, History lists recent local conversations. Click one to resume it in its original directory. Press ⌥⌘1 to return to the project tree with the collapsible Agents list at the bottom. Rex events and [OSC 7501](https://www.superlogical.com/rex/docs/build/program-status) provide status updates, with periodic synchronization. Status can be incomplete when tools do not report it. |
+| Switch hosts | Click a host below the search field to jump to its section. Use **+N** to search additional hosts or **All** to return to the top. |
+| Reduce clutter | The waveform shows only projects with open terminals. The branch button beside it toggles worktrees and remembers your choice. Collapse hosts, projects and branches independently. |
+| Open a new terminal | Click **＋** beside a project for a new tab. The grid button returns home and leaves terminals running. |
+| Work on separate branches | Right-click a local repository to create a branch and worktree from HEAD. The new directory appears under its repository with independent terminals and sessions. |
+| Organize projects | Sort, rename or remove projects and hide worktrees. Right-click the local host to restore hidden entries. Removing a project keeps files and sessions intact. |
+| Name a task | Right-click a tab or an Agents entry to rename it or restore its automatic title. The tab icon follows the agent in the focused pane. |
 
-**History stays local.** The app matches exact directories of local projects and worktrees against the Codex SQLite index and local Claude and Pi session files. Titles may fall back to the first line of the first prompt. The app does not keep a separate transcript archive. Remote hosts show live tabs only. Check titles before sharing your screen.
+## Agents and history
+
+Press **⌥⌘2** to see which tasks need input, which are running and which have finished. Click a row to focus its pane on the corresponding Mac. Press **⌥⌘1** to return to the project tree, where a compact Agents list is still available at the bottom.
+
+![Agents across Macs grouped by status alongside live and saved conversations matching atlas](docs/images/agents-en.png)
+
+- **Get notified.** When Rex Projects is in the background and an agent starts waiting for input, macOS can notify you. Allow notifications and click the alert to return to the pane.
+- **Continue a conversation.** Click the clock on the home screen or open History below Agents. Rex Projects checks the original host for an existing session first. It focuses the live pane when available and resumes an ended conversation by ID in its original directory.
+- **Tell similar tasks apart.** When session IDs are available, Agents shows one entry per conversation. Independent forks can share a title and still appear separately. The project tree keeps all open tabs.
+- **Clean up history.** Select one or more local records. Claude and Pi files move to Trash. Codex originals still referenced by forks are archived. Other Codex conversations are permanently deleted after confirmation. Remote history supports search and resume. Keep `Rex Projects.app` in `/Applications` or `~/Applications` on the remote Mac so the history reader can locate it.
+
+History covers project and worktree directories added on each host. Codex titles come from its SQLite index. Claude and Pi titles come from session files and may fall back to the first line of the initial prompt. Rex Projects keeps no separate transcript archive.
+
+Status comes from Rex events, [OSC 7501](https://www.superlogical.com/rex/docs/build/program-status) and periodic refreshes. Tools that omit updates can leave gaps. Pi launched through Rex Projects registers its session ID and reports its title and activity. Use `/reload` to refresh the extension in an existing Pi process. If the Node `UNDICI-EHPA` warning still interrupts typing, exit Pi and resume from History. The updated launcher suppresses only that experimental warning and preserves the proxy and other diagnostics.
 
 ## Terminal and shortcuts
 
@@ -60,7 +73,7 @@ Use the buttons beside the project path or their keyboard shortcuts to run in th
 | `cr` | ⌥⌘R | Choose a Claude conversation |
 | `cx` | ⌥⌘X | Start Codex through `codex-auto` |
 | `xr` / `xl` | ⇧⌥⌘X / ⌥⌘L | Pick a Codex conversation or resume the last one |
-| `pi` | ⌥⌘P | Start local Pi |
+| `pi` | ⌥⌘P | Start Pi |
 
 | Workspace action | Shortcut |
 | --- | --- |
@@ -73,9 +86,9 @@ Use the buttons beside the project path or their keyboard shortcuts to run in th
 
 In a local terminal, press **⌘V** with a PNG or TIFF screenshot on the clipboard to send **Ctrl+V** to an app that supports image paste. Text retains the usual paste protection. When the initial command in a new agent tab exits, the tab returns to interactive zsh in the project directory.
 
-Hover over a file path or web address in the terminal to underline it. Double-click to select the full address or **⌘-click** to open it. Web links open in the default browser and local folders open in Finder. Images load at full resolution. Markdown opens in a rendered view with a Source button in the top right. Press Esc to close the preview.
+Hover over a file path or web address in the terminal to underline it. Double-click to select the full address or **⌘-click** to open it. Web links open in the default browser and local folders open in Finder. Images load at full resolution. Click a local HTML link in a Codex reply to preview it or choose **Open in Browser**. Markdown opens in a rendered view with a Source button in the top right. Press Esc to close the preview.
 
-Selecting text copies it. Double-click the title bar to zoom or restore the window. Click the Agents heading at the bottom left to expand or collapse the list. Terminal & UI controls project text size, sidebar width and terminal font size. Embedded [Ghostty](https://github.com/Lakr233/libghostty-spm) uses its own configuration and Maple Mono NF CN.
+Selecting text copies it. Double-click empty title bar space outside the tabs to zoom or restore the window. Click the Agents heading at the bottom left to expand or collapse the list. Terminal & UI controls project text size, sidebar width and terminal font size. Embedded [Ghostty](https://github.com/Lakr233/libghostty-spm) uses its own configuration and Maple Mono NF CN.
 
 ### What stays alive
 
@@ -83,12 +96,12 @@ Selecting text copies it. Double-click the title bar to zoom or restore the wind
 flowchart LR
   P["Project directory and path digest"] --> S["Rex Server session"]
   S --> T["PTYs in tabs and panes"]
-  T <-->|Unix socket| B["Rust · rex-client"]
+  T <-->|Unix socket| B["Rust · rex-bridge"]
   B <-->|VT replay and live I/O| G["Ghostty · Metal"]
   UI["SwiftUI project tree"] -->|Rex CLI| S
 ```
 
-Rex Server owns terminal processes. The client replays the current screen before switching to live data and keeps up to five recent tabs connected. Another client can take over terminal sizing. Scrollback may be incomplete after reconnection. Only terminal blocks are rendered. Preserve the path digest at the end of the Rex session name when renaming outside the sidebar.
+Rex Server owns terminal processes. The client sends keepalives even when the keyboard is idle. The client replays the current screen before switching to live data and keeps up to five recent tabs connected. Another client can take over terminal sizing. Scrollback may be incomplete after reconnection. Only terminal blocks are rendered. Preserve the path digest at the end of the Rex session name when renaming outside the sidebar.
 
 - **Going home, closing the window or quitting the app** leaves running server sessions in place. Quitting removes the menu bar item. Stopping the server or restarting the Mac can end processes.
 - **Closing a pane or tab** ends its processes. An idle shell or confirmed idle agent usually closes immediately. Running commands, pending interactions and detected busy children trigger a prompt. Remote and in-process tasks depend on reporting. Unsent input can be lost.
@@ -112,7 +125,7 @@ If you have no status line, the current session shows the model and remaining qu
 
 **Providers.** In Settings → AI & Egress, add a Messages endpoint for Claude, a Responses endpoint for Codex or both with a shared key and separate models. Leave the key blank when editing to keep the current one. ⌘S saves and ⌘[ goes back. Selecting a provider leaves your routing mode unchanged.
 
-**Pi models.** Keep Pi’s settings or choose one provider. The launcher queries that provider’s configured endpoints in parallel, filters common non-chat models and merges duplicate IDs. Shared `claude-*` models prefer Messages. Other duplicates prefer Responses. If one endpoint fails the other can still work. Specify a model manually for offline use or endpoints without discovery. Switch with `/model`. Registrations last for the process and leave `models.json` and `auth.json` untouched.
+**Pi models.** Keep Pi’s settings or choose one provider. With Pi’s own settings, starting or resuming a session honors a direct route only when the HTTPS base URL in `models.json` matches a provider explicitly marked for direct access. Conflicting rules for the same host and port keep traffic on the proxy. The launcher queries that provider’s configured endpoints in parallel, filters common non-chat models and merges duplicate IDs. Shared `claude-*` models prefer Messages. Other duplicates prefer Responses. If one endpoint fails the other can still work. Specify a model manually for offline use or endpoints without discovery. Switch with `/model`. Registrations last for the process and leave `models.json` and `auth.json` untouched.
 
 **Skip Codex approvals.** Use the switch on the Codex row in Settings → AI & Egress. Off by default, preserving Codex preferences. When selected, the local launcher passes `--ask-for-approval never` for interactive `cx`, `xr`, `xl` and resume by ID. Commands within existing permissions can execute immediately. Requests needing additional permissions fail. Both the Codex sandbox and the network restrictions below remain in effect. This setting leaves explicit approval flags, noninteractive commands, existing sessions and separate invocations of `codex` alone.
 
@@ -144,10 +157,14 @@ Verification uses the route and node reported by Clash. The public IP behind the
 
 <p align="center"><img src="docs/images/devices-en.png" width="690" alt="Hosts settings showing a sample pairing QR code, HTTPS address and Add Another Mac form"></p>
 
-On the Mac running the task, open **Settings → Hosts** and click **Enable and Sign In**. Use the same Tailscale account on every device.
+On each Mac, open **Settings → Hosts** and click **Enable and Sign In** with the same Tailscale account. Each Mac uses one built-in node for incoming and outgoing connections. If prompted, enable **DNS → HTTPS Certificates** in the Tailscale admin console and retry. The QR code appears automatically once the certificate is ready.
 
 - **Other Macs** — In Rex Projects, open **Settings → Hosts**. Enter a host name and the HTTPS address shown on the original Mac, then click **Add and Connect**. Repeat for each Mac you want to access.
 - **iPhone** — Open Rex, choose **Add Host**, scan the QR code on the original Mac and select your session.
+
+Select a project, then look for the task in its window titles. While Rex Projects runs on the original Mac, it shares the task title reported by Claude, Codex or Pi in each single-pane window. Manual names and split-window labels stay unchanged.
+
+**Manage hosts.** Right-click a remote host to edit its name or address, disconnect or remove it. Use the **…** menu to collapse sections while staying connected. A host you disconnect stays disconnected across launches until you reconnect it from **Hosts** at the bottom of the sidebar.
 
 ## License
 

@@ -1,5 +1,6 @@
 import Foundation
 import Darwin
+import CryptoKit
 
 enum Launch: String, CaseIterable {
     case claude = "Claude", claudeLast = "Claude Last", resume = "Claude Resume", codex = "Codex", codexResume = "Codex Resume", codexLast = "Codex Last", pi = "Pi", terminal = "Terminal"
@@ -92,7 +93,7 @@ enum Launch: String, CaseIterable {
         """#
         let tool = local ? Bundle.main.resourceURL!.appendingPathComponent("Route/" + routeTool).path : routeTool
         var args = ["--","/bin/sh","-c",script,"rex-projects",tool] + options
-        if local, let resumeID {
+        if let resumeID {
             if self == .pi { args.append("--session") }
             args.append(resumeID.uuidString.lowercased())
         }
@@ -107,12 +108,13 @@ struct Tile: Decodable, Identifiable, Equatable {
 
 struct Tab: Identifiable, Decodable, Equatable {
     let id: String
-    let title: String
+    var title: String
     let state: String
     let stamp: String
     let block: String?
     let tiles: [Tile]?
     let agent: String?
+    var serverLabel: String?
     var task: String?
     var terminalTitle: String?
     var liveAgents: [String:String]?
@@ -121,6 +123,22 @@ struct Tab: Identifiable, Decodable, Equatable {
         let task: String?
     }
     var reports: [String:Report]?
+    var claudePIDs: [String:Int32]?
+    var claudeSessions: [String:UUID]?
+    var codexPIDs: [String:Int32]?
+    var codexSessions: [String:UUID]?
+    var codexWaitingForWriter: [String:Bool]?
+    var piPIDs: [String:Int32]?
+    var piSessions: [String:UUID]?
+
+    func sessionID(in pane:String) -> UUID? {
+        switch liveAgents?[pane] {
+        case "Claude": claudeSessions?[pane]
+        case "Codex": codexSessions?[pane]
+        case "Pi": piSessions?[pane]
+        default: nil
+        }
+    }
 
     // A tab title or status can outlive a process or belong to a different split.
     func foregroundAgent(in selectedBlock: String? = nil) -> String? {
@@ -130,7 +148,7 @@ struct Tab: Identifiable, Decodable, Equatable {
 
     func agentWorking(in selectedBlock:String? = nil) -> Bool {
         guard let id = selectedBlock ?? block, let agent = liveAgents?[id] else { return false }
-        return (agent == "Claude" || agent == "Codex") && reports?[id]?.state == "working"
+        return (agent == "Claude" || agent == "Codex" || agent == "Pi") && reports?[id]?.state == "working"
     }
 
     var reportedTopic: String? {
@@ -148,7 +166,35 @@ struct Tab: Identifiable, Decodable, Equatable {
         guard agent != nil else { return nil }
         return !title.isEmpty && !Launch.allCases.contains(where:{ $0.rawValue == title }) ? title : reportedTopic
     }
+    func topic(in pane: String?) -> String? {
+        guard let pane, liveAgents?[pane] != nil else { return topic }
+        // Never borrow another split's task or terminal title.
+        var focused = self
+        if pane != block || reports != nil { focused.task = reports?[pane]?.task }
+        if pane != block { focused.terminalTitle = nil }
+        return focused.topic
+    }
     var displayTitle: String { topic ?? title }
+
+    static let spinnerFrames = Array("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
+    static func withoutSpinner(_ title:String) -> String {
+        guard let first = title.first, spinnerFrames.contains(first),
+              title.dropFirst().first == " " else { return title }
+        return String(title.dropFirst(2))
+    }
+
+    // Rex has only one window label, even when the window contains several agents.
+    var sharedTitle: String? {
+        guard let block, let app = foregroundAgent(), (tiles?.count ?? 1) == 1,
+              liveAgents?.count == 1, codexWaitingForWriter?[block] != true else { return nil }
+        var focused = self
+        let report = reports?[block]
+        focused.task = ["blocked","error"].contains(report?.state) && app != "Pi" ? nil : report?.task
+        guard let topic = focused.reportedTopic else { return title == app ? app : nil }
+        let line = Self.withoutSpinner(topic).components(separatedBy:.newlines)[0]
+            .components(separatedBy:.controlCharacters).joined(separator:" ").trimmingCharacters(in:.whitespaces)
+        return line.isEmpty ? nil : String(line.unicodeScalars.prefix(120))
+    }
 }
 struct CloseTarget {
     let host, tab: String
@@ -170,6 +216,87 @@ struct Snapshot: Decodable, Equatable {
     var sessions: [Session]?
     var endpoint: String?
     var incomplete: Bool?
+    // A Route supervisor or shell can own the terminal's foreground group.
+    static let piRegistry = "Library/Application Support/Rex Projects/Pi/sessions"
+    mutating func matchClaudeSessions(home:URL = FileManager.default.homeDirectoryForCurrentUser) {
+        matchRegistrations(home.appendingPathComponent(".claude/sessions"),pids:\.claudePIDs,ids:\.claudeSessions)
+    }
+    mutating func matchPiSessions(home:URL = FileManager.default.homeDirectoryForCurrentUser) {
+        matchRegistrations(home.appendingPathComponent(Self.piRegistry),pids:\.piPIDs,ids:\.piSessions)
+    }
+    private mutating func matchRegistrations(_ directory:URL,pids pidKey:KeyPath<Tab,[String:Int32]?>,
+                                             ids idKey:WritableKeyPath<Tab,[String:UUID]?>) {
+        let tabs = (sessions ?? []).flatMap { $0.tabs ?? [] }
+        let pids = Set(tabs.flatMap { $0[keyPath:pidKey]?.values.map { $0 } ?? [] })
+        guard !pids.isEmpty else { return }
+        struct Registration:Decodable { let pid:Int32; let sessionId:UUID }
+        let keys:Set<URLResourceKey> = [.isRegularFileKey,.isSymbolicLinkKey,.fileSizeKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at:directory,includingPropertiesForKeys:Array(keys))) ?? []
+        var ids = [Int32:Set<UUID>]()
+        for file in files where file.pathExtension == "json" {
+            guard let pid = Int32(file.deletingPathExtension().lastPathComponent), pid > 0 else { continue }
+            let group = getpgid(pid)
+            guard group > 0, pids.contains(group) || pids.contains(pid),
+                  let attrs = try? file.resourceValues(forKeys:keys), attrs.isRegularFile == true,
+                  attrs.isSymbolicLink == false, let size = attrs.fileSize, size <= 262144,
+                  let data = try? Data(contentsOf:file),
+                  let record = try? JSONDecoder().decode(Registration.self,from:data), record.pid == pid else { continue }
+            ids[group,default:[]].insert(record.sessionId)
+            ids[pid,default:[]].insert(record.sessionId)
+        }
+        guard var sessions else { return }
+        for i in sessions.indices {
+            guard var tabs = sessions[i].tabs else { continue }
+            for j in tabs.indices {
+                tabs[j][keyPath:idKey] = tabs[j][keyPath:pidKey]?.compactMapValues {
+                    guard let matches = ids[$0], matches.count == 1 else { return nil }
+                    return matches.first
+                }
+            }
+            sessions[i].tabs = tabs
+        }
+        self.sessions = sessions
+    }
+    // A fork can have the exact same title as its source. Match the open
+    // writer lock in this pane's foreground process group, never a stale file.
+    mutating func matchCodexSessions(home:URL = FileManager.default.homeDirectoryForCurrentUser) {
+        guard var sessions else { return }
+        let root = home.appendingPathComponent(".codex/thread-writer-locks").resolvingSymlinksInPath()
+        for i in sessions.indices {
+            guard var tabs = sessions[i].tabs else { continue }
+            for j in tabs.indices {
+                tabs[j].codexSessions = tabs[j].codexPIDs?.compactMapValues { pid in
+                    Self.codexWriter(pid,root:root)
+                }
+            }
+            sessions[i].tabs = tabs
+        }
+        self.sessions = sessions
+    }
+
+    private static func codexWriter(_ group:pid_t,root:URL) -> UUID? {
+        guard group > 0 else { return nil }
+        var pids = [pid_t](repeating:0,count:256)
+        let n = pids.withUnsafeMutableBytes { proc_listpgrppids(group,$0.baseAddress,Int32($0.count)) }
+        guard n > 0, n < pids.count else { return nil }
+        var ids = Set<UUID>()
+        for pid in pids.prefix(Int(n)) where pid > 0 && getpgid(pid) == group {
+            var fds = [proc_fdinfo](repeating:proc_fdinfo(),count:512)
+            let bytes = fds.withUnsafeMutableBytes { proc_pidinfo(pid,PROC_PIDLISTFDS,0,$0.baseAddress,Int32($0.count)) }
+            guard bytes > 0 else { continue }
+            for fd in fds.prefix(Int(bytes)/MemoryLayout<proc_fdinfo>.stride) where fd.proc_fdtype == PROX_FDTYPE_VNODE {
+                var info = vnode_fdinfowithpath()
+                guard proc_pidfdinfo(pid,fd.proc_fd,PROC_PIDFDVNODEPATHINFO,&info,Int32(MemoryLayout.size(ofValue:info))) > 0 else { continue }
+                let path = withUnsafeBytes(of:&info.pvip.vip_path) { String(decoding:$0.prefix(while:{ $0 != 0 }),as:UTF8.self) }
+                guard path.hasSuffix(".lock") else { continue }
+                let url = URL(fileURLWithPath:path,isDirectory:false)
+                if url.deletingLastPathComponent().standardizedFileURL.path == root.path,
+                   let id = UUID(uuidString:url.deletingPathExtension().lastPathComponent) { ids.insert(id) }
+            }
+        }
+        return ids.count == 1 ? ids.first : nil
+    }
+
     mutating func removeTab(_ id:String,session:String) {
         guard let i = sessions?.firstIndex(where: { $0.id == session }) else { return }
         sessions?[i].tabs?.removeAll { $0.id == id }
@@ -184,6 +311,38 @@ struct Snapshot: Decodable, Equatable {
             throw Problem(L("找不到对应的终端，可能已被关闭。"))
         }
         return (s,t,block)
+    }
+}
+
+// Persist stable IDs only. The socket always comes from the current server.
+struct SavedPane: Codable, Equatable {
+    let host, session, tab, block:String
+
+    func resolvedBlock(in snapshot:Snapshot) -> String? {
+        guard snapshot.incomplete != true,
+              let (_,window,active) = try? snapshot.terminal(.init(session:session,window:tab)) else { return nil }
+        return window.tiles?.contains(where:{ $0.id == block }) == true ? block : active
+    }
+}
+
+// Only remote Rex subprocesses get the private CONNECT endpoint. Local shells
+// and the detached server must never inherit its short-lived credential.
+final class TailnetRoutes: @unchecked Sendable {
+    static let shared = TailnetRoutes()
+    private let lock = NSLock()
+    private var hosts = Set<String>()
+    private var proxy: String?
+    func setProxy(_ proxy:String?) {
+        lock.withLock { self.proxy = proxy }
+    }
+    func update(_ saved:[Rex.SavedHost]) {
+        lock.withLock { hosts = Set(saved.filter(\.isTailnet).map(\.label)) }
+    }
+    func environment(_ label:String) -> [String:String] {
+        lock.withLock {
+            guard !label.isEmpty, hosts.contains(label), let proxy else { return [:] }
+            return ["HTTPS_PROXY":proxy,"https_proxy":proxy,"NO_PROXY":"","no_proxy":""]
+        }
     }
 }
 
@@ -210,14 +369,48 @@ struct Rex {
         guard FileManager.default.isExecutableFile(atPath:executable) else {
             throw Problem(L("未找到终端服务。请在「设置 → 通用」中安装。"))
         }
-        return try Command.run(executable, ["--timeout", "5s"] + (host.isEmpty ? [] : ["-S", host]) + args)
+        return try Command.run(executable, ["--timeout", "5s"] + (host.isEmpty ? [] : ["-S", host]) + args,
+                               environment:TailnetRoutes.shared.environment(host))
     }
     func hosts() throws -> [String] {
-        struct Reply: Decodable {
-            struct Entry: Decodable { let label: String }
-            let hosts: [Entry]?
+        let saved = try savedHosts()
+        TailnetRoutes.shared.update(saved)
+        return saved.map(\.label)
+    }
+    static func hostLabels(from data:Data) throws -> [String] {
+        try savedHosts(from:data).map(\.label)
+    }
+    struct SavedHost:Decodable,Identifiable {
+        var id:String { label }
+        var editableAddress:String? {
+            guard let endpoints, endpoints.count == 1, NetworkNode.validEndpoint(endpoints[0]) else { return nil }
+            return endpoints[0]
         }
-        return try JSONDecoder().decode(Reply.self, from: run(["hosts", "--json"])).hosts?.map(\.label) ?? []
+        let label:String
+        let endpoints:[String]?
+        var isTailnet:Bool {
+            guard let endpoints, endpoints.count == 1, let url = endpoints.first,
+                  NetworkNode.validEndpoint(url), let dns = URLComponents(string:url)?.host?.lowercased(),
+                  dns.hasSuffix(".ts.net") else { return false }
+            let labels = dns.components(separatedBy:".")
+            return labels.count == 4 && labels.allSatisfy(NetworkNode.validName)
+        }
+    }
+    static func savedHosts(from data:Data) throws -> [SavedHost] {
+        struct Reply:Decodable {
+            struct Entry:Decodable {
+                let host:SavedHost?
+                let label:String?
+                let endpoints:[String]?
+            }
+            let hosts:[Entry]?
+        }
+        return try JSONDecoder().decode(Reply.self,from:data).hosts?.compactMap { row in
+            row.host ?? row.label.map { SavedHost(label:$0,endpoints:row.endpoints) }
+        } ?? []
+    }
+    func savedHosts() throws -> [SavedHost] {
+        try Self.savedHosts(from:run(["hosts","--json"]))
     }
     func catalog() throws -> Catalog {
         let temp = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -305,6 +498,16 @@ struct Rex {
               local status=rex.call("com.superlogical.terminal.program_status",{session_id=s.session_id,block_id=b.block_id})
               live[b.block_id]=foregroundAgent(proc,status)
               local current=live[b.block_id]
+              if current=="Claude" and fg.pid then
+                t.claudePIDs=t.claudePIDs or {}
+                t.claudePIDs[b.block_id]=fg.pid
+              elseif current=="Codex" and fg.pid then
+                t.codexPIDs=t.codexPIDs or {}
+                t.codexPIDs[b.block_id]=fg.pid
+              elseif current=="Pi" and fg.pid then
+                t.piPIDs=t.piPIDs or {}
+                t.piPIDs[b.block_id]=fg.pid
+              end
               local report=nil
               for _,r in ipairs(status and status.records or {}) do
                 local who=agent(r.effective_app) or agent(r.app) or agent((r.owner or {}).name)
@@ -319,6 +522,22 @@ struct Rex {
                   t.stamp=r.updated_at or ""
                 end
               end
+              if current=="Pi" and report then
+                -- Pi can overwrite OSC 7501 with an empty message, a dialog or
+                -- an API error. Read only the foreground pane's own OSC title.
+                if report.state=="error" or report.state=="blocked" then report.task=nil end
+                local reported=rex.call("com.superlogical.terminal.title",{session_id=s.session_id,block_id=b.block_id})
+                if reported and reported.owner and reported.owner.pid==fg.pid then
+                  local text=reported.title or ""
+                  local name=text:match("^π · (.+)$")
+                  local folder=(fg.cwd or ""):match("([^/]+)/?$")
+                  if not name and folder then
+                    local suffix=" - "..folder
+                    if text:sub(-#suffix)==suffix then name=text:sub(1,-#suffix-1):match("^π %- (.+)$") end
+                  end
+                  if name and #name<=1024 then report.task=name end
+                end
+              end
               if report then
                 t.reports=t.reports or {}
                 t.reports[b.block_id]=report
@@ -328,10 +547,13 @@ struct Rex {
           if layer.kind=="tiled" then tile(layer.layout) end
         end
         if t.block then
+          t.serverLabel=t.title
           if t.title=="Terminal" and live[t.block] then t.title=live[t.block] end
           if next(live) then t.liveAgents=live end
           t.agent=live[t.block] or t.agent or agent(t.title)
-          if t.agent then
+          if live[t.block]=="Pi" and t.reports and t.reports[t.block] then
+            t.task=t.reports[t.block].task
+          elseif t.agent then
             local ref={session_id=s.session_id,block_id=t.block}
             local reported=rex.call("com.superlogical.terminal.title",ref)
             if reported and reported.title and #reported.title<=1024 then
@@ -345,12 +567,102 @@ struct Rex {
           append(session,"tabs",t)
         end
       end
+      -- A second Codex waiting for the writer lock reports idle and has no
+      -- writer UUID. Inspect only potential duplicates, returning no screen text.
+      local codex={}
+      for _,tab in ipairs(session.tabs or {}) do
+        for bid,app in pairs(tab.liveAgents or {}) do
+          if app=="Codex" then table.insert(codex,{tab=tab,bid=bid}) end
+        end
+      end
+      if #codex>1 then
+        for _,pane in ipairs(codex) do
+          local tab,bid=pane.tab,pane.bid
+          local report=tab.reports and tab.reports[bid]
+          if not report or report.state=="idle" then
+            local screen=rex.call("com.superlogical.terminal.format",
+              {session_id=s.session_id,block_id=bid,format="text",args={trim=true,unwrap=true}})
+            local tail=screen and screen.content and screen.content:sub(-1024):gsub("%s+"," ") or ""
+            if tail:find("This conversation is open in another app",1,true) and
+               tail:find("Close it there and press R to continue here",1,true) then
+              tab.codexWaitingForWriter=tab.codexWaitingForWriter or {}
+              tab.codexWaitingForWriter[bid]=true
+            end
+          end
+        end
+      end
       if session.tabs then append(result,"sessions",session) end
     end
     return result
     """#
-    func snapshot() throws -> Snapshot {
-        try JSONDecoder().decode(Snapshot.self, from: run(["do","-e",Self.query,"--json"]))
+    func snapshot(syncTitlesFor projects:[Project]? = nil) throws -> Snapshot {
+        var snapshot = try JSONDecoder().decode(Snapshot.self, from: run(["do","-e",Self.query,"--json"]))
+        if host.isEmpty {
+            snapshot.matchClaudeSessions()
+            snapshot.matchCodexSessions()
+            snapshot.matchPiSessions()
+            reconcileTitles(&snapshot, projects:projects)
+        }
+        return snapshot
+    }
+
+    // Other Rex clients see the server's window label. Remember only a digest
+    // and the original launch label so manual renames always take precedence.
+    func reconcileTitles(_ snapshot:inout Snapshot, projects:[Project]?, defaults:UserDefaults = .standard) {
+        let key = "rex.windowTitles"
+        let saved = defaults.dictionary(forKey:key) as? [String:String] ?? [:]
+        guard projects != nil || !saved.isEmpty else { return }
+        let suffixes = Set((projects ?? []).map(\.suffix))
+        let publish = projects != nil && snapshot.incomplete != true
+        var next = saved
+        var live = Set<String>()
+        func digest(_ label:String) -> String {
+            Data(SHA256.hash(data:Data(label.utf8))).base64EncodedString()
+        }
+        for i in snapshot.sessions?.indices ?? 0..<0 {
+            guard let session = snapshot.sessions?[i], var tabs = session.tabs else { continue }
+            let managed = publish && suffixes.contains(where:session.label.hasSuffix)
+            for j in tabs.indices {
+                let id = tabs[j].id, label = tabs[j].serverLabel ?? tabs[j].title
+                var base = label
+                live.insert(id)
+                let parts = saved[id]?.split(separator:":",maxSplits:1)
+                if let parts, parts.count == 2, parts[1] == digest(label) {
+                    base = String(parts[0])
+                    tabs[j].title = base == "Terminal" ? tabs[j].foregroundAgent() ?? base : base
+                } else { next.removeValue(forKey:id) }
+                guard managed, Launch(rawValue:base) != nil else { continue }
+                let wanted = tabs[j].sharedTitle ?? base
+                guard wanted != label, replaceTitle(session.id,id,from:label,to:wanted) else { continue }
+                next[id] = wanted == base ? nil : base + ":" + digest(wanted)
+            }
+            snapshot.sessions?[i].tabs = tabs
+        }
+        if publish {
+            next = next.filter { live.contains($0.key) }
+            if next != saved { defaults.set(next,forKey:key) }
+        }
+    }
+
+    private func replaceTitle(_ session:String,_ window:String,from old:String,to label:String) -> Bool {
+        let script = #"""
+        local a=rex.args
+        local v=assert(rex.call("session.attach",{session_id=a.sid})).view
+        for _,w in ipairs(v.windows or {}) do
+          if w.window_id==a.wid and w.label==a.old then
+            assert(rex.call("session.set_window_label",{session_id=a.sid,window_id=a.wid,label=a.label}))
+            return {changed=true}
+          end
+        end
+        return {changed=false}
+        """#
+        // Keep task names out of the command line.
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at:url) }
+        guard let args = try? JSONEncoder().encode(["sid":session,"wid":window,"old":old,"label":label]),
+              FileManager.default.createFile(atPath:url.path,contents:args,attributes:[.posixPermissions:0o600]),
+              let data = try? run(["do","-e",script,"--json","--args","@"+url.path]) else { return false }
+        return (try? JSONDecoder().decode([String:Bool].self,from:data))?["changed"] == true
     }
 
     struct Destination {
@@ -394,7 +706,7 @@ struct Rex {
         }
         let action = launch ?? .terminal
         if resumeID != nil {
-            guard host.isEmpty, [.codexResume,.resume,.pi].contains(action) else { throw Problem(L("未指定会话")) }
+            guard [.codexResume,.resume,.pi].contains(action) else { throw Problem(L("未指定会话")) }
         }
         let args = ["--json","-c",p.path] + action.arguments(local:host.isEmpty,resumeID:resumeID)
         if let match = matches.first {
@@ -416,7 +728,7 @@ struct NetworkNode: Decodable {
     struct HTTPS: Decodable { let state: String; let url: String? }
     let state: String
     let https: HTTPS?
-    let auth_url, dns_name, error: String?
+    let auth_url, dns_name, error, proxy: String?
     let allow_tailnet_members: Bool?
     var needsHTTPSCertificates: Bool {
         error?.localizedCaseInsensitiveContains("https certificates are off") == true
@@ -446,17 +758,36 @@ struct NetworkNode: Decodable {
 
 extension Rex {
     func network(_ action:[String] = []) throws -> NetworkNode {
+        if host.isEmpty, executable == Self.binary, TailnetClient.available {
+            return try TailnetClient.network(action,rex:self)
+        }
+        return try serverNetwork(action)
+    }
+    func serverNetwork(_ action:[String] = []) throws -> NetworkNode {
         struct Response: Decodable { let tailscale: NetworkNode }
         let data = try run(action.isEmpty ? ["server","status","--json"] : ["server","tailscale"] + action + ["--json"])
         let decoder = JSONDecoder()
         if let result = try? decoder.decode(Response.self,from:data) { return result.tailscale }
         return try decoder.decode(NetworkNode.self,from:data)
     }
+    static func hostChange(_ original:String,to label:String?,address:String?) throws -> [String] {
+        guard !original.isEmpty, !original.hasPrefix("-") else { throw Problem(L("主机名无效")) }
+        guard let label else { return ["hosts","remove",original] }
+        guard NetworkNode.validName(label) else { throw Problem(L("主机名无效")) }
+        var args = ["hosts","edit",original]
+        if original != label { args += ["--label",label] }
+        if let address {
+            guard NetworkNode.validEndpoint(address) else { throw Problem(L("请填写有效主机名和对方的 Tailscale HTTPS 地址。")) }
+            args += ["--endpoint",address]
+        }
+        return args
+    }
     func addHost(_ name:String,_ endpoint:String) throws {
         guard NetworkNode.validName(name), NetworkNode.validEndpoint(endpoint) else {
             throw Problem(L("请填写有效主机名和对方的 Tailscale HTTPS 地址。"))
         }
         try run(["hosts","add",name,endpoint])
+        _ = try? hosts()
     }
 }
 

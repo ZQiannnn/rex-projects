@@ -1,5 +1,5 @@
 #!/bin/zsh -f
-# Build and switch the existing /Applications installation to this checkout.
+# Switch the existing installation in /Applications or ~/Applications to this checkout.
 set -eu
 cd "${0:A:h}"
 flags=()

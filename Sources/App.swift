@@ -102,11 +102,13 @@ private struct TerminalPane: View {
                                 ForEach(session.tabs ?? []) { t in
                                     let active = current.tab == t.id
                                     let block = active ? current.block : t.block
-                                    let loading = t.foregroundAgent(in:block) == "Claude" && t.agentWorking(in:block)
-                                    TabButton(title:t.displayTitle,active:active,loading:loading) {
+                                    let mark = t.agentMark(in: block)
+                                    let loading = (mark == .claude || mark == .pi) && t.agentWorking(in:block)
+                                    let title = t.topic(in:block) ?? t.foregroundAgent(in:block) ?? t.displayTitle
+                                    TabButton(title:title,mark:mark,active:active,loading:loading) {
                                         m.open(current.host,session:session,tab:t)
                                     } close: { m.closeTab(current,session,t) }
-                                    .help(t.displayTitle).id(t.id)
+                                    .help(title).id(t.id)
                                     .contextMenu { Button(L("重命名标签")) { m.renameTab(current.host,session,t) } }
                                 }
                             }.background(HeaderControlArea())
@@ -161,6 +163,7 @@ private struct TerminalPane: View {
 
 private struct TabButton: View {
     let title:String
+    let mark: AgentMark?
     let active:Bool
     let loading:Bool
     let select:()->Void
@@ -171,7 +174,10 @@ private struct TabButton: View {
         HStack(spacing:0) {
             Button(action:select) {
                 HStack(spacing:8) {
-                    Image(systemName:"terminal").foregroundStyle(active ? Ink.mint : .secondary)
+                    Group {
+                        if let mark { AgentIcon(mark: mark, size: 15) }
+                        else { Image(systemName:"terminal").foregroundStyle(active ? Ink.mint : .secondary) }
+                    }.frame(width: 16, height: 16)
                     Group {
                         if loading { AgentTitle(title:title,loading:true) }
                         else { Text(title) }

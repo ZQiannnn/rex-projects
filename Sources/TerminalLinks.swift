@@ -5,6 +5,7 @@ import Foundation
 struct TerminalLink: Equatable {
     let columns: Range<Int>
     let url: URL
+    var isCodexLabel = false
 
     func segments(row:Int,columns:Int,rows:Int) -> [(row:Int,columns:Range<Int>)] {
         guard columns > 0, rows > 0 else { return [] }
@@ -17,7 +18,7 @@ struct TerminalLink: Equatable {
         }
     }
 
-    private static let filename = #"[\p{L}\p{N}_.-]+\.(?:md|markdown|mdown|txt|log|csv|json|yaml|yml|pdf|png|jpe?g|webp|gif|heic|docx?|xlsx?|pptx?)(?![\p{L}\p{N}_])"#
+    private static let filename = #"[\p{L}\p{N}_.-]+\.(?:html?|md|markdown|mdown|txt|log|csv|json|yaml|yml|pdf|png|jpe?g|webp|gif|heic|docx?|xlsx?|pptx?)(?![\p{L}\p{N}_])"#
     private static let tokens = try! NSRegularExpression(pattern:
         #"(?i)(?<![\p{L}\p{N}_.~/\\-])(?:"([^"\n]+)"|'([^'\n]+)'|`([^`\n]+)`|((?:https?://|file:///|www\.|localhost:\d+|127\.0\.0\.1:\d+|(?:~|\.{1,2})?/(?!/)|[\p{L}\p{N}_.-]+/)(?:\\ |[^\s<>"'`，。；！？、：）】》”’])+|\#(filename)))"#)
     private static let location = try! NSRegularExpression(pattern:#"(?::\d+(?::\d+)?|#L\d+(?:-L\d+)?)$"#)
@@ -66,7 +67,7 @@ struct TerminalLink: Equatable {
         }
     }
 
-    static func links(in viewport:String,row:Int,columns:Int,local:Bool,directory:String?) -> [Self] {
+    static func links(in viewport:String,row:Int,columns:Int,local:Bool,directory:String?,labels:[String:URL] = [:]) -> [Self] {
         let lines = viewport.split(separator:"\n",omittingEmptySubsequences:false)
         guard lines.indices.contains(row), !lines[row].isEmpty else { return [] }
         // Use a thread-local locale: CLI launches can inherit the C locale.
@@ -84,9 +85,23 @@ struct TerminalLink: Equatable {
             while last-row < 8 && joined(last) { last += 1 }
         }
         let text = lines[first...last].joined()
-        guard text.contains("/") || text.contains(":") || text.contains(".") else { return [] }
+        guard !labels.isEmpty || text.contains("/") || text.contains(":") || text.contains(".") else { return [] }
         let offset = (row-first)*columns
         var result = [Self]()
+        if local {
+            for (label,url) in labels where !label.isEmpty && text.contains(label) {
+                var cursor = text.startIndex
+                while let range = text.range(of:label,range:cursor..<text.endIndex) {
+                    cursor = range.upperBound
+                    let start = width(text[..<range.lowerBound])-offset
+                    let end = start+width(text[range])
+                    if end > 0 && (columns == 0 || start < columns) {
+                        result.append(Self(columns:start..<end,url:url,isCodexLabel:true))
+                    }
+                }
+            }
+            result.sort { $0.columns.count > $1.columns.count }
+        }
         for match in tokens.matches(in:text,range:NSRange(text.startIndex...,in:text)) {
             guard let index = (1...4).first(where:{match.range(at:$0).location != NSNotFound}),
                   let range = Range(match.range(at:index),in:text) else { continue }

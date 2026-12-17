@@ -1,18 +1,59 @@
+import { mkdirSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+
 // Provider registrations are process-local. Never rewrite Pi's saved catalogs.
 export default function (pi) {
   if (process.stdout.isTTY) {
-    let firstPrompt;
-    const report = (state, ctx) => {
-      const title = (ctx.sessionManager.getSessionName() || firstPrompt || "").trim().split(/\r?\n/)[0];
-      const encoded = Buffer.from(Array.from(title).slice(0, 80).join("")).toString("base64");
-      process.stdout.write(`\x1b]7501;state=${state}:app=pi${encoded ? ":title=" + encoded : ""}\x07`);
-    };
-    pi.on("session_start", (_event, ctx) => {
-      const message = ctx.sessionManager.getBranch().find(e => e.type === "message" && e.message.role === "user")?.message;
-      firstPrompt = typeof message?.content === "string" ? message.content : message?.content.find(c => c.type === "text")?.text;
-      report("idle", ctx);
+    const directory = join(homedir(), "Library/Application Support/Rex Projects/Pi/sessions");
+    const registration = join(directory, process.pid + ".json");
+    // Pi can change sessions without changing its PID. Keep this separate
+    // from OSC status and titles, both of which Pi may overwrite.
+    function registerSession(ctx) {
+      const temp = registration + ".tmp";
+      try {
+        const sessionId = ctx.sessionManager.getSessionId();
+        mkdirSync(directory, { recursive: true, mode: 0o700 });
+        writeFileSync(temp, JSON.stringify({ pid: process.pid, sessionId }), { flag: "wx", mode: 0o600 });
+        renameSync(temp, registration);
+      } catch {
+        // A read-only home must not prevent the terminal from starting.
+        try { unlinkSync(temp); } catch {}
+      }
+    }
+    pi.on("session_shutdown", () => {
+      try { unlinkSync(registration); } catch {}
     });
-    pi.on("before_agent_start", event => { firstPrompt ||= event.prompt; });
+    let firstPrompt;
+    function title(ctx) {
+      const value = ctx.sessionManager.getSessionName()?.trim() || firstPrompt || "";
+      const line = value.trim().split(/\r?\n/)[0].replace(/[\x00-\x1f\x7f-\x9f]/g, " ");
+      return Array.from(line).slice(0, 120).join("");
+    }
+    function updateTitle(ctx) {
+      const text = title(ctx);
+      // Pi also publishes native status records, sometimes with no message
+      // or with an error instead of a name. Keep the title independent.
+      if (ctx.hasUI && text) ctx.ui.setTitle("π · " + text);
+    }
+    function report(state, ctx) {
+      const encoded = Buffer.from(title(ctx)).toString("base64");
+      process.stdout.write(`\x1b]7501;state=${state}:app=pi${encoded ? ":msg=" + encoded : ""}\x07`);
+    }
+    pi.on("session_start", (_event, ctx) => {
+      registerSession(ctx);
+      const message = ctx.sessionManager.getBranch().find(e => e.type === "message" && e.message.role === "user")?.message;
+      const content = message?.content;
+      firstPrompt = typeof content === "string" ? content : content?.find(c => c.type === "text")?.text;
+      report("idle", ctx);
+      // Pi sets its default directory title during startup and session switches.
+      setImmediate(() => updateTitle(ctx));
+    });
+    pi.on("before_agent_start", (event, ctx) => {
+      firstPrompt ||= event.prompt;
+      updateTitle(ctx);
+    });
+    pi.on("session_info_changed", (_event, ctx) => setImmediate(() => updateTitle(ctx)));
     pi.on("agent_start", (_event, ctx) => report("working", ctx));
     pi.on("agent_end", (_event, ctx) => report("done", ctx));
   }

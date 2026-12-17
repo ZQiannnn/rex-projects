@@ -60,6 +60,12 @@ enum AgentMark: String, CaseIterable {
     }
 }
 
+extension Tab {
+    func agentMark(in block: String? = nil) -> AgentMark? {
+        foregroundAgent(in: block).flatMap { AgentMark(rawValue: $0.lowercased()) }
+    }
+}
+
 struct AgentIcon: View {
     let mark: AgentMark
     var size: CGFloat = 15

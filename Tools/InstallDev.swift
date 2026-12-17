@@ -11,14 +11,17 @@ import AppKit
 
     static func install() async throws {
         let fm = FileManager.default
-        let target = URL(fileURLWithPath:"/Applications/Rex Projects.app",isDirectory:true)
+        let running = NSRunningApplication.runningApplications(withBundleIdentifier:"local.zqian.rex-projects")
+        let locations = [URL(fileURLWithPath:"/Applications/Rex Projects.app",isDirectory:true),
+                         fm.homeDirectoryForCurrentUser.appendingPathComponent("Applications/Rex Projects.app",isDirectory:true)]
+        guard let target = locations.first(where: { url in running.contains { $0.bundleURL?.path == url.path } })
+                ?? locations.first(where: { fm.fileExists(atPath:$0.path) }) else { throw UpdateError.location }
         let source = URL(fileURLWithPath:".build/Rex Projects.app",isDirectory:true)
         guard try target.resourceValues(forKeys:[.isSymbolicLinkKey]).isSymbolicLink == false,
               try AppRelease.info(source)["RexDevelopmentBuild"] as? Bool == true else {
             throw UpdateError.location
         }
-        let old = NSRunningApplication.runningApplications(withBundleIdentifier:"local.zqian.rex-projects")
-            .filter { $0.bundleURL?.path == target.path }
+        let old = running.filter { $0.bundleURL?.path == target.path }
         let swap = try StagedUpdate(target:target,preserveBundle:true)
         do {
             _ = try Command.run("/usr/bin/ditto",[source.path,swap.staged.path],timeout:90)

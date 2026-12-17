@@ -210,6 +210,7 @@ name = "rex-bridge"
 version = "0.1.0"
 dependencies = [
  "rex-client",
+ "rustix",
  "serde_json",
 ]
 

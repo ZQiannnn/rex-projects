@@ -101,9 +101,10 @@ touch "$HOME/use-api"
 ''')
     pref.write_bytes(plistlib.dumps({"codexSkipApprovals":False}))
     run('"$HOME/codex-auto" resume')
+    links = "-c features.tui_workspace=false"
     assert (home/"policy").read_text().splitlines() == [
-        "native:", "native:--ask-for-approval never", "native:--ask-for-approval never resume",
-        "native:--ask-for-approval never resume --last",
-        "api:--ask-for-approval never resume 01900000-1234-7555-8888-000000000001",
-        "api:-a on-request", "api:exec check", "api:", "api:resume"], (home/"policy").read_text()
+        f"native:{links}", f"native:--ask-for-approval never {links}", f"native:--ask-for-approval never {links} resume",
+        f"native:--ask-for-approval never {links} resume --last",
+        f"api:--ask-for-approval never {links} resume 01900000-1234-7555-8888-000000000001",
+        "api:-a on-request", "api:exec check", "api:", f"api:{links} resume"], (home/"policy").read_text()
     print("PASS Codex approval preference, native/API, resume, explicit policy and noninteractive calls")

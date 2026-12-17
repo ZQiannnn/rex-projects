@@ -65,6 +65,8 @@ jobs:
           test "$(uname -m)" = "$ARCH"
           swift --version
           rustc --version
+          go version
+      - run: go -C Tailnet test -mod=readonly ./...
       - run: bash .github/prepare-macos.sh
       - name: Test AI Route and macOS sandbox policies
         run: '"$REX_PYTHON_ROOT/bin/python3.12" -m unittest discover -s Route'
@@ -77,7 +79,7 @@ jobs:
           zsh Tests/bundle.zsh
           app=".build/Rex Projects.app/Contents"
           test ! -e "$app/Helpers/Rex Server.app"
-          for bin in MacOS/RexProjects MacOS/rex-bridge Resources/Runtime/bin/python3; do
+          for bin in MacOS/RexProjects MacOS/rex-bridge MacOS/rex-tailnet Resources/Runtime/bin/python3; do
             lipo "$app/$bin" -verify_arch "$ARCH"
           done
       - name: Check first-run server setup in an isolated home

@@ -4,6 +4,8 @@ cd "${0:A:h:h}"
 app=".build/Rex Projects.app"
 r="$app/Contents/Resources"
 codesign --verify --strict --deep "$app"
+test -x "$app/Contents/MacOS/rex-tailnet"
+test -s "$r/Licenses/Go/tailscale.com/LICENSE"
 for exe in Runtime/bin/python3 Runtime/lib/libpython3.12.dylib; do
   codesign --verify --strict "$r/$exe"
 done

@@ -5,7 +5,7 @@ mkdir -p .build
 python3 Tests/localization.py
 swiftflags=()
 if [[ ${REX_BUILD_UNSANDBOXED:-0} == 1 ]]; then swiftflags+=(-disable-sandbox); fi
-swiftc "${swiftflags[@]}" Sources/{Catalog,Localization,Rex,TerminalReplay,TerminalImages,TerminalLinks,AgentList,AgentNotifications,MarkdownPreview,SessionHistory,Ink,LoginItems}.swift Tests/Checks.swift -o .build/checks
+swiftc "${swiftflags[@]}" Sources/{Catalog,Localization,Rex,TailnetClient,TerminalReplay,TerminalImages,TerminalLinks,AgentList,AgentNotifications,MarkdownPreview,SessionHistory,Ink,AgentIcon,HostNavigation,LoginItems}.swift Tests/Checks.swift -o .build/checks
 swiftc "${swiftflags[@]}" Sources/{Catalog,Localization,AppRelease}.swift Tests/UpdateCheck.swift -o .build/update-check
 .build/update-check
 unset REX_TEST_SOCKET
@@ -34,7 +34,7 @@ fi
 if [[ ${1:-} == --rex ]]; then
   export CARGO_TARGET_DIR="$PWD/.build/bridge"
   cargo build --manifest-path Bridge/Cargo.toml --locked --release
-  swiftc "${swiftflags[@]}" Sources/{Catalog,Localization,Rex,AgentEvents}.swift Tests/AgentEventCheck.swift -o .build/agent-check
+  swiftc "${swiftflags[@]}" Sources/{Catalog,Localization,Rex,TailnetClient,AgentEvents}.swift Tests/AgentEventCheck.swift -o .build/agent-check
   .build/agent-check
   python3 Tests/check_close.py
   python3 Tests/stream.py "$rex" "$CARGO_TARGET_DIR/release/rex-bridge"

@@ -41,7 +41,7 @@ security find-identity -p codesigning "$keychain" | grep -F "$identity" >/dev/nu
 security list-keychains -d user -s "$keychain" "${original[@]}"
 
 runtime="$app/Contents/Resources/Runtime"
-for target in "$runtime/lib/libpython3.12.dylib" "$runtime/bin/python3" "$app/Contents/MacOS/rex-bridge" "$app"; do
+for target in "$runtime/lib/libpython3.12.dylib" "$runtime/bin/python3" "$app/Contents/MacOS/rex-bridge" "$app/Contents/MacOS/rex-tailnet" "$app"; do
   codesign --force --timestamp=none --keychain "$keychain" --sign "$identity" "$target"
   codesign --verify --strict -R "$requirement" "$target"
 done

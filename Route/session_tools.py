@@ -109,9 +109,15 @@ def confirm(server, client, line):
         import route
         from clearpath_gate import direct_endpoints
         agent = match[4].decode()
-        row = route.selected_provider(agent)
-        urls = tuple(route.provider_urls(row, agent).values())
-        if not row.get('bypass_proxy') or proof(agent, urls) != match[1].split(b' ',3)[3]:
+        config = route.settings()
+        if agent == 'pi' and config['pi'] == 'local':
+            urls = route.local_pi_direct_urls()
+        else:
+            row = route.selected_provider(agent, config)
+            if not row.get('bypass_proxy'):
+                return
+            urls = tuple(route.provider_urls(row, agent).values())
+        if not urls or proof(agent, urls) != match[1].split(b' ',3)[3]:
             return
         endpoints = direct_endpoints(urls)
         with server.lock:

@@ -3,14 +3,16 @@ import SwiftUI
 extension Model {
     var agentList:AgentList {
         let entries = allHosts.flatMap { host in
-            AgentEntry.entries(host:host,projects:host.isEmpty ? catalog.projects : remotes[host]?.projects ?? [],
-                               snapshot:snapshots[host],read:read)
+            guard var snapshot = snapshots[host] else { return [AgentEntry]() }
+            remoteHistory[host]?.identify(&snapshot)
+            return AgentEntry.entries(host:host,projects:host.isEmpty ? catalog.projects : remotes[host]?.projects ?? [],
+                               snapshot:snapshot,read:read)
         }
         return AgentList(entries:entries.sorted { $0.stamp == $1.stamp ? $0.id < $1.id : $0.stamp > $1.stamp })
     }
 }
 
-private extension AgentGroup {
+extension AgentGroup {
     var color:Color {
         switch self {
         case .blocked: .orange
@@ -69,18 +71,26 @@ struct AgentBrowser: View {
     let filtering:Bool
     let visible:Bool
     let reveal:(AgentEntry) -> Void
-    @State private var collapsed:Set<AgentGroup> = [.idle,.done]
+    @State private var collapsed = Set((UserDefaults.standard.stringArray(forKey:"collapsedAgentGroups")
+        ?? ["idle","done"]).compactMap(AgentGroup.init(rawValue:)))
+    @State private var restoredPosition = false
     @State private var hovered:String?
     @State private var pinned:[AgentEntry]?
-    @State private var historyExpanded = true
+    @AppStorage("agentHistoryExpanded") private var historyExpanded = true
     @AppStorage("agentHistoryFraction") private var historyFraction = 0.28
     @GestureState private var draggedHeight:CGFloat?
 
-    private var selectedCompletion:String? {
-        guard visible, let selected = m.selected else { return nil }
-        return entries.first {
-            $0.group == .done && $0.host == selected.host && $0.block == selected.block
-        }?.id
+    private struct RevealTarget: Equatable {
+        let id:String
+        let group:AgentGroup
+    }
+
+    private var revealTarget:RevealTarget? {
+        guard visible, let selected = m.selected,
+              let entry = entries.first(where: {
+                  $0.host == selected.host && $0.tab.id == selected.tab && $0.block == selected.block
+              }) else { return nil }
+        return RevealTarget(id:entry.id,group:entry.group)
     }
 
     var body:some View {
@@ -109,12 +119,16 @@ struct AgentBrowser: View {
                                 })
                             .allowsHitTesting(split)
                     }
-                    HistorySection(rows:history,filtering:filtering,expanded:$historyExpanded) { item in
-                        m.open("",project:item.project,launch:item.session.launch,resumeID:item.id)
+                    HistorySection(rows:history,filtering:filtering,expanded:$historyExpanded,
+                                   busy:m.busy,deleting:!m.deletingHistory.isEmpty,delete:m.deleteHistory) { item in
+                        m.open(item.host,project:item.project,launch:item.session.launch,resumeID:item.id)
                     }
                     .frame(height:split ? (draggedHeight ?? base) : nil)
                 }
             }
+        }
+        .onChange(of:collapsed) { _,groups in
+            UserDefaults.standard.set(groups.map(\.rawValue),forKey:"collapsedAgentGroups")
         }
     }
 
@@ -125,15 +139,23 @@ struct AgentBrowser: View {
 
     private var liveList:some View {
         ScrollViewReader { reader in
-            list.task(id:selectedCompletion) {
-                guard let id = selectedCompletion else { return }
-                // Marking a task read moves it into a different section. Release
-                // the hover snapshot and wait for the new row before scrolling.
+            let target = revealTarget
+            list.task(id:target) {
+                guard let target else { return }
+                let restoring = !restoredPosition && m.restoredSelection != nil
+                guard restoring || target.group == .idle || target.group == .done else { return }
+                restoredPosition = true
+                // The same pane can move from done to idle. Follow that move
+                // without undoing a manual collapse on title or stamp updates.
                 pinned = nil
-                collapsed.remove(.done)
+                if !restoring { collapsed.remove(target.group) }
                 await Task.yield()
                 guard !Task.isCancelled else { return }
-                reader.scrollTo(id)
+                if !filtering && collapsed.contains(target.group) {
+                    reader.scrollTo(target.group)
+                } else {
+                    reader.scrollTo(target.id)
+                }
             }
         }
     }
@@ -164,7 +186,7 @@ struct AgentBrowser: View {
                                 Spacer()
                             }.font(.system(size:11.5,weight:.medium)).foregroundStyle(.secondary)
                                 .padding(.horizontal,6).frame(height:29).contentShape(Rectangle())
-                        }.buttonStyle(.plain).disabled(filtering).padding(.top,4)
+                        }.buttonStyle(.plain).disabled(filtering).padding(.top,4).id(group)
                         if expanded {
                             ForEach(rows) { entry in
                                 row(entry).id(entry.id)
@@ -177,6 +199,7 @@ struct AgentBrowser: View {
                 .onHover { inside in pinned = inside && visible ? entries : nil }
         }
         .onChange(of:visible) { _,_ in pinned = nil; hovered = nil }
+        .onChange(of:entries.map(\.id).sorted()) { _,_ in pinned = nil }
         .onChange(of:filtering) { _,_ in pinned = nil }
         .onChange(of:entries.map(\.id)) { _,ids in
             if let pinned, Set(ids) != Set(pinned.map(\.id)) { self.pinned = nil }
@@ -191,13 +214,16 @@ struct AgentBrowser: View {
 
     private func row(_ entry:AgentEntry) -> some View {
         let selected = m.selected?.host == entry.host && m.selected?.block == entry.block
+        let fork = entry.tab.codexSessions?[entry.block].map { id in
+            m.history.contains { $0.id == id && $0.isCodexFork }
+        } ?? false
         return Button { m.openAgent(entry) } label: {
             HStack(spacing:9) {
                 if let mark = AgentMark(rawValue:entry.agent.lowercased()) { AgentIcon(mark:mark,size:16) }
                 VStack(alignment:.leading,spacing:3) {
                     AgentTitle(title:entry.title,loading:visible && entry.tab.agentWorking(in:entry.block))
                         .font(.system(size:12,weight:.medium)).lineLimit(1)
-                    Text(entry.subtitle).font(.system(size:10.5)).foregroundStyle(.secondary)
+                    Text(entry.subtitle + (fork ? " · Fork" : "")).font(.system(size:10.5)).foregroundStyle(.secondary)
                         .lineLimit(1).truncationMode(.middle)
                 }
                 Spacer(minLength:0)
@@ -227,13 +253,45 @@ private struct HistorySection: View {
     let rows:[AgentHistory]
     let filtering:Bool
     @Binding var expanded:Bool
+    let busy:Bool
+    let deleting:Bool
+    let delete:([SavedSession]) -> Void
     let open:(AgentHistory) -> Void
     @State private var limit = 20
-    @State private var hovered:UUID?
+    @State private var hovered:String?
+    @State private var selecting = false
+    @State private var selection = Set<UUID>()
+    private var shown:[AgentHistory] { Array((selecting ? rows.filter { $0.host.isEmpty } : rows).prefix(limit)) }
+    private var selectedItems:[SavedSession] { shown.filter { selection.contains($0.id) }.map(\.session) }
 
     var body:some View {
         VStack(spacing:0) {
-            header.padding(.horizontal,8)
+            HStack(spacing:8) {
+                if deleting {
+                    header
+                    ProgressView().controlSize(.mini)
+                } else if selecting {
+                    Button {
+                        selection = selection.count == shown.count ? [] : Set(shown.map(\.id))
+                    } label: {
+                        Image(systemName:selection.count == shown.count ? "checkmark.square.fill" : "square")
+                        Text(L("已选 %d",selection.count)).monospacedDigit()
+                    }.help(L("全选或取消选择当前显示的 %d 条会话",shown.count))
+                    Spacer()
+                    Button(SavedSession.removalTitle(selectedItems),role:.destructive) {
+                        delete(selectedItems)
+                    }.disabled(selection.isEmpty || busy)
+                    Button(L("取消")) { selection.removeAll(); selecting = false }
+                } else {
+                    header
+                    if rows.contains(where:{ $0.host.isEmpty }) {
+                        Button(L("多选")) { expanded = true; selecting = true }
+                            .foregroundStyle(.secondary).disabled(busy)
+                    }
+                }
+            }.buttonStyle(.plain).font(.system(size:11.5,weight:.medium))
+                .padding(.leading,8).padding(.trailing,15).frame(height:32)
+                .onChange(of:shown.map(\.id)) { _,ids in selection.formIntersection(ids) }
             if expanded || filtering {
                 ScrollView {
                     VStack(spacing:1) { historyRows }
@@ -261,28 +319,51 @@ private struct HistorySection: View {
     }
 
     @ViewBuilder private var historyRows:some View {
-        ForEach(rows.prefix(limit)) { row in
+        ForEach(shown,id:\.rowKey) { row in
             let item = row.session
-            Button { open(row) } label: {
+            let hovering = row.host.isEmpty && hovered == row.rowKey && !selecting && !deleting
+            Button {
+                if !selecting { open(row) }
+                else if !selection.insert(item.id).inserted { selection.remove(item.id) }
+            } label: {
                 HStack(spacing:9) {
+                    if selecting {
+                        Image(systemName:selection.contains(item.id) ? "checkmark.square.fill" : "square")
+                            .foregroundStyle(selection.contains(item.id) ? Ink.mint : Color.secondary)
+                    }
                     if let mark = AgentMark(rawValue:item.agent.lowercased()) {
                         AgentIcon(mark:mark,size:16)
                     }
                     VStack(alignment:.leading,spacing:3) {
                         Text(item.title).font(.system(size:12)).lineLimit(1)
                         HStack(spacing:4) {
-                            Text(row.project.name + " · " + item.agent).lineLimit(1).truncationMode(.middle)
+                            Text(row.subtitle).lineLimit(1).truncationMode(.middle)
                             Spacer(minLength:0)
                             Text(verbatim:item.updated.formatted(Date.RelativeFormatStyle(presentation:.named,unitsStyle:.abbreviated)
                                 .locale(Locale(identifier:AppLanguage.english ? "en" : "zh-Hans")))).fixedSize()
                         }.font(.system(size:10.5)).foregroundStyle(.secondary)
                     }
-                }.padding(.horizontal,9).frame(height:45)
-                    .background(.white.opacity(hovered == item.id ? 0.07 : 0),in:RoundedRectangle(cornerRadius:6))
+                }.padding(.leading,9).padding(.trailing,hovering ? 32 : 9).frame(height:45)
+                    .background(.white.opacity(hovered == row.rowKey ? 0.07 : 0),in:RoundedRectangle(cornerRadius:6))
                     .contentShape(Rectangle())
             }.buttonStyle(.plain)
-                .onHover { over in hovered = over ? item.id : nil }
-                .help(L("恢复会话") + " · " + item.title + "\n" + item.path)
+                .disabled(busy || deleting)
+                .overlay(alignment:.trailing) {
+                    if hovering {
+                        Button { delete([item]) } label: {
+                            Image(systemName:item.historyIcon).font(.system(size:12))
+                                .frame(width:30,height:36).contentShape(Rectangle())
+                        }.buttonStyle(.plain).foregroundStyle(.secondary).disabled(busy)
+                            .help(item.historyAction).accessibilityLabel(item.historyAction)
+                    }
+                }
+                .contextMenu {
+                    if row.host.isEmpty && !selecting && !deleting {
+                        Button(item.historyAction,role:item.isCodexBase ? nil : .destructive) { delete([item]) }.disabled(busy)
+                    }
+                }
+                .onHover { over in hovered = over ? row.rowKey : nil }
+                .help((selecting ? "" : L("恢复会话") + " · ") + item.title + "\n" + item.path)
         }
         if rows.count > limit {
             Button(L("显示更多历史会话")) { limit += 20 }

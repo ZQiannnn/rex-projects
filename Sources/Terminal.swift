@@ -54,6 +54,7 @@ final class NativeTerminalView: AppTerminalView {
     }
     var projectPath: String?
     var workingDirectory: String?
+    var codexLinks:[String:URL] = [:] { didSet { if oldValue != codexLinks { clearHover() } } }
     private var pendingLink: (cell:TerminalViewportCell,url:URL)?
     var hoveredURL: String?
     private var hover: (row:Int,until:TimeInterval,links:[TerminalLink])?
@@ -78,7 +79,7 @@ final class NativeTerminalView: AppTerminalView {
         }
         guard let text = viewportText?() else { return nil }
         let links = TerminalLink.links(in:text,row:cell.row,columns:columns,local:localTerminal,
-                                       directory:workingDirectory ?? projectPath)
+                                       directory:workingDirectory ?? projectPath,labels:codexLinks)
         hover = (cell.row,now+0.15,links)
         return links.first { $0.columns.contains(cell.column) }
     }
@@ -233,6 +234,10 @@ final class NativeTerminalView: AppTerminalView {
                     consumedClick = true
                     return
                 }
+            } else if !command, event.clickCount == 1, !codexLinks.isEmpty,
+                      let label = link(at:cell), label.isCodexLabel {
+                pendingLink = (cell,label.url)
+                return
             } else if command, event.clickCount == 1, let url = target(at:cell,event:event) {
                 pendingLink = (cell,url)
                 return
@@ -283,6 +288,7 @@ final class NativeTerminalView: AppTerminalView {
 
 struct GhosttyPane: NSViewRepresentable {
     let selection: Model.Selection
+    let labels:[String:URL]
     let projectPath: String?
     @Binding var failure: String?
     let active: Bool
@@ -308,6 +314,7 @@ struct GhosttyPane: NSViewRepresentable {
     func updateNSView(_ view:NativeTerminalView,context:Context) {
         let c = context.coordinator
         view.projectPath = projectPath
+        view.codexLinks = labels
         c.activate = activate
         let focusChanged = c.active != active
         c.active = active
@@ -445,6 +452,7 @@ struct GhosttyPane: NSViewRepresentable {
             let p = Process()
             p.executableURL = URL(fileURLWithPath:Rex.binary)
             p.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("REX_") }
+            p.environment?.merge(TailnetRoutes.shared.environment(selected.host)) { _,new in new }
             p.arguments = ["-S",selected.host,"forward","new","-s",selected.session,"-L",socket + ":" + selected.socket]
             p.standardInput = FileHandle.nullDevice
             p.standardError = FileHandle.nullDevice

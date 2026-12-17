@@ -55,10 +55,8 @@ enum LoginItem {
         let rex = Rex()
         let host = defaults.string(forKey:"tailName") ?? ""
         let tail = defaults.bool(forKey:"tailEnabled") && NetworkNode.validName(host)
-        let options = tail ? ["--tailscale","--tailscale-hostname",host] : []
-        try rex.run(["server","start"] + options)
-        // Another client can start the server first. Restore only a disabled node.
-        if tail, try rex.network().state == "disabled" {
+        try rex.run(["server","start"])
+        if tail {
             _ = try rex.network(["on","--hostname",host])
         }
     }

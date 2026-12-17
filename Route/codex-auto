@@ -3,8 +3,11 @@ source "${0:A:h}/sub-fallback.zsh"
 [[ $1 == (-V|--version) ]] && { _ai_native codex "$@"; exit $?; }
 # Only the interactive launch shapes used by the workspace and its shortcuts.
 # Leave explicit policies, scripts and subcommands such as exec and mcp-server alone.
-if [[ -t 0 && ( $# == 0 || ( $1 == resume && ( $# == 1 || ( $# == 2 && ( $2 == --last || $2 != -* ) ) ) ) ) ]] &&
-   [[ $(/usr/bin/defaults read local.zqian.rex-projects codexSkipApprovals 2>/dev/null) == 1 ]]; then
-  set -- --ask-for-approval never "$@"
+if [[ -t 0 && ( $# == 0 || ( $1 == resume && ( $# == 1 || ( $# == 2 && ( $2 == --last || $2 != -* ) ) ) ) ) ]]; then
+  # Expose the actual file path to Rex instead of a Codex-only sidebar link.
+  set -- -c features.tui_workspace=false "$@"
+  if [[ $(/usr/bin/defaults read local.zqian.rex-projects codexSkipApprovals 2>/dev/null) == 1 ]]; then
+    set -- --ask-for-approval never "$@"
+  fi
 fi
 if _sub_out codex; then _chat_codex "$@"; else _ai_native codex "$@"; fi

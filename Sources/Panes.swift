@@ -82,6 +82,11 @@ struct PaneGrid: View {
     let current: Model.Selection
     let visible: Bool
     @State private var lastLayout: [Tile] = []
+    private func codexID(_ block:String) -> UUID? {
+        guard current.host.isEmpty else { return nil }
+        return m.snapshots[""]?.sessions?.first { $0.id == current.session }?.tabs?
+            .first { $0.id == current.tab }?.codexSessions?[block]
+    }
     var layout:[Tile] {
         let tabs = m.snapshots[current.host]?.sessions?.first(where:{$0.id == current.session})?.tabs
         let tiles = tabs?.first { $0.id == current.tab }?.tiles ?? lastLayout
@@ -97,7 +102,7 @@ struct PaneGrid: View {
                     let selected = tile.id == current.block
                     let zoom = m.zoomedBlock == current.block
                     let r = zoom && selected ? [0.0,0,1,1] : tile.rect
-                    ShellPane(selection:current.withBlock(tile.id),projectPath:m.currentProject?.path,active:visible && selected,visible:visible && (!zoom || selected),
+                    ShellPane(selection:current.withBlock(tile.id),codexID:codexID(tile.id),projectPath:m.currentProject?.path,active:visible && selected,visible:visible && (!zoom || selected),
                               closing:m.closing?.includes(host:current.host,tab:current.tab,block:tile.id) == true,
                               disconnected:{ m.agentChanged(current.host) }) {
                         m.focusPane(tile.id)
@@ -118,6 +123,7 @@ struct PaneGrid: View {
 
 private struct ShellPane: View {
     let selection: Model.Selection
+    let codexID:UUID?
     let projectPath:String?
     let active: Bool
     let visible: Bool
@@ -127,10 +133,33 @@ private struct ShellPane: View {
     @AppStorage("terminalSize") var size = 13
     @State private var failure: String?
     @State private var retry = 0
+    @State private var lastRetry:ContinuousClock.Instant?
+    @State private var links:[String:URL] = [:]
+    @State private var indexedID:UUID?
     var body: some View {
         ZStack {
-            GhosttyPane(selection:selection,projectPath:projectPath,failure:$failure,active:active && failure == nil,visible:visible,size:size,activate:activate)
+            GhosttyPane(selection:selection,labels:indexedID == codexID ? links : [:],projectPath:projectPath,failure:$failure,active:active && failure == nil,visible:visible,size:size,activate:activate)
                 .id(retry)
+                .task(id:visible ? codexID : nil) {
+                    guard visible, let id = codexID else { links = [:]; indexedID = nil; return }
+                    let directory = projectPath
+                    let worker = Task.detached(priority:.utility) {
+                        var index = CodexHTMLLinks()
+                        var file:URL?
+                        while !Task.isCancelled {
+                            if file == nil { file = CodexHTMLLinks.rollout(id) }
+                            if let file, let found = index.refresh(file,directory:directory) {
+                                await MainActor.run {
+                                    guard !Task.isCancelled else { return }
+                                    if links != found { links = found }
+                                    indexedID = id
+                                }
+                            }
+                            try? await Task.sleep(for:.seconds(1))
+                        }
+                    }
+                    await withTaskCancellationHandler(operation:{ await worker.value },onCancel:{ worker.cancel() })
+                }
                 .allowsHitTesting(failure == nil)
                 .onChange(of:failure) { _,message in
                     if message != nil && !closing { disconnected() }
@@ -138,11 +167,25 @@ private struct ShellPane: View {
             if let failure, !closing {
                 ReconnectOverlay(message:failure) {
                     if !active { activate() }
-                    self.failure = nil
-                    retry += 1
+                    reconnect()
+                }
+                .task(id:active) {
+                    // Retry the same stream once. Never create a tab, replay
+                    // user input or take ownership from a background device.
+                    guard active, visible, NSApp.isActive,
+                          lastRetry.map({ $0.duration(to:.now) > .seconds(15) }) ?? true else { return }
+                    try? await Task.sleep(for:.milliseconds(650))
+                    guard !Task.isCancelled, NSApp.isActive, self.failure != nil else { return }
+                    reconnect()
                 }
             }
         }
+    }
+
+    private func reconnect() {
+        lastRetry = .now
+        failure = nil
+        retry += 1
     }
 }
 

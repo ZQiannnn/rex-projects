@@ -34,7 +34,7 @@ zsh runtime.sh "$app/Contents/Resources" "$identity"
 ditto Shell "$app/Contents/Resources/Shell"
 ditto Assets/en.lproj "$app/Contents/Resources/en.lproj"
 cp LICENSE THIRD_PARTY.md "$app/Contents/Resources/Licenses/"
-cp .build/AppIcon.icns projects.lua install-server.sh "$app/Contents/Resources/"
+cp Tools/remote-history.{py,lua} .build/AppIcon.icns projects.lua install-server.sh "$app/Contents/Resources/"
 zsh ghostty-deps.sh
 swiftflags=()
 if [[ ${REX_BUILD_UNSANDBOXED:-0} == 1 ]]; then swiftflags+=(--disable-sandbox); fi
@@ -66,6 +66,15 @@ for package in json.load(sys.stdin)["packages"]:
 ' "$licenses/Rust"
 cp "$CARGO_TARGET_DIR/release/rex-bridge" "$app/Contents/MacOS/"
 codesign --force --timestamp=none --sign "$identity" "$app/Contents/MacOS/rex-bridge"
+go -C Tailnet build -mod=readonly -trimpath -ldflags="-s -w" -o "$app/Contents/MacOS/rex-tailnet" .
+codesign --force --timestamp=none --sign "$identity" "$app/Contents/MacOS/rex-tailnet"
+go -C Tailnet list -mod=readonly -deps -f '{{with .Module}}{{.Path}} {{.Dir}}{{end}}' . | sort -u |
+  while read -r dep root; do
+    [[ -n "$root" && "$dep" != rex-projects/tailnet ]] || continue
+    dest="$licenses/Go/$dep"
+    mkdir -p "$dest"
+    for notice in "$root"/{LICENSE*,COPYING*,NOTICE*}(N.); do cp "$notice" "$dest/"; done
+  done
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
@@ -75,8 +84,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>local.zqian.rex-projects</string>
 <key>CFBundleName</key><string>Rex Projects</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.9.17</string>
-<key>CFBundleVersion</key><string>34</string>
+<key>CFBundleShortVersionString</key><string>0.9.18</string>
+<key>CFBundleVersion</key><string>35</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>

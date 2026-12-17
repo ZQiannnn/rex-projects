@@ -3,6 +3,7 @@ import json
 import os
 import select
 import signal
+import socket as net
 import subprocess
 import sys
 import time
@@ -29,6 +30,53 @@ def wait_for(term, token):
         assert chunk, "unexpected disconnect"
         data.extend(chunk)
     return bytes(data)
+
+
+def check_keepalive():
+    # Relay the two real Rex handshakes, then send control WebSocket Pings
+    # immediately instead of waiting five minutes for the server timeout.
+    path = os.path.join(os.path.dirname(socket), "ping.sock")
+    peers = {}
+    with net.socket(net.AF_UNIX) as listener:
+        listener.bind(path)
+        listener.listen()
+        with subprocess.Popen([bridge, path, sid, bid, "100", "30"],
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE) as term:
+            try:
+                deadline = time.monotonic() + 5
+                while True:
+                    ready = select.select([listener, term.stdout, *peers], [], [],
+                                          max(0, deadline - time.monotonic()))[0]
+                    assert ready, "no terminal frame"
+                    if term.stdout in ready:
+                        size = int.from_bytes(term.stdout.read(4), "big")
+                        assert size and len(term.stdout.read(size)) == size
+                        break
+                    for src in ready:
+                        if src is listener:
+                            client, _ = listener.accept()
+                            server = net.socket(net.AF_UNIX)
+                            server.connect(socket)
+                            peers[client], peers[server] = server, client
+                        else:
+                            data = src.recv(65536)
+                            assert data, "stream closed before snapshot"
+                            peers[src].sendall(data)
+                # The first connection is control. No terminal input should
+                # be needed for the client to send a masked, empty Pong.
+                control = next(iter(peers))
+                control.settimeout(2)
+                for fragment in (b"", b'{"input":"unfinished'):
+                    term.stdin.write(fragment)
+                    term.stdin.flush()
+                    control.sendall(b"\x89\x00")
+                    pong = control.recv(6, net.MSG_WAITALL)
+                    assert len(pong) == 6 and pong[:2] == b"\x8a\x80", "missing control pong"
+                print("PASS control keepalive with idle keyboard and partial input")
+            finally:
+                term.terminate()
+                for peer in peers:
+                    peer.close()
 
 
 def dimensions():
@@ -68,6 +116,7 @@ def interact(path, reconnect, previous=None):
 
 
 try:
+    check_keepalive()
     # A second app already owns a larger grid. A smaller reader must resize
     # before requesting its VT frame or the trailing rows hide the prompt.
     with subprocess.Popen([bridge, socket, sid, bid, "184", "63"],
@@ -155,7 +204,7 @@ os.write(1, b"REPLY-" + reply.hex().encode() + b"-END")
 os.read(0, 1)
 """
 color = json.loads(subprocess.check_output(cli + [
-    "new", "Colors", "--json", "--shell=none", "--", sys.executable, "-c", probe,
+    "new", "Colors", "--json", "--shell=none", "--", sys.executable, "-B", "-c", probe,
 ]))
 sid = color["session_id"]
 bid = color["initial_windows"][0]["block_ids"][0]

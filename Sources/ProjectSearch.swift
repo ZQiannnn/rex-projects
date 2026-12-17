@@ -1,9 +1,9 @@
 import SwiftUI
 
 extension Session {
-    func agentTitle(_ tab:Tab) -> String {
-        if let topic = tab.topic { return topic }
-        guard let agent = tab.agent else { return tab.title }
+    func agentTitle(_ tab:Tab, in block:String? = nil) -> String {
+        if let topic = tab.topic(in:block ?? tab.block) { return topic }
+        guard let agent = tab.foregroundAgent(in:block) ?? tab.agent else { return tab.title }
         let index = (tabs ?? []).firstIndex(where: { $0.id == tab.id }) ?? 0
         return L("%@ · 新会话 %d",agent,index + 1)
     }
@@ -20,7 +20,7 @@ struct ProjectResult: Identifiable {
     @MainActor func openFirst(_ m:Model) {
         if projectMatch { m.open(host,project:project) }
         else if let tab = live.first { m.open(host,session:session,tab:tab) }
-        else if let item = saved.first { m.open("",project:project,launch:item.launch,resumeID:item.id) }
+        else if let item = saved.first { m.open(host,project:project,launch:item.launch,resumeID:item.id) }
     }
 }
 
@@ -28,7 +28,8 @@ extension Model {
     func results(for text:String, home:Bool = false) -> [ProjectResult] {
         let terms = text.split(whereSeparator:\.isWhitespace).map(String.init)
         func matches(_ value:String) -> Bool { terms.allSatisfy { value.localizedCaseInsensitiveContains($0) } }
-        let historyByPath = Dictionary(grouping:history,by:\.path)
+        let savedRows = historyRows(live:agentList.entries,query:"")
+        let historyByPath = Dictionary(grouping:savedRows,by:{ [$0.host,$0.project.path] })
         var results = [ProjectResult]()
         for host in allHosts {
             let projects = host.isEmpty ? catalog.projects : remotes[host]?.projects ?? []
@@ -45,14 +46,8 @@ extension Model {
                 let live = tabs.filter { tab in
                     direct || matches([sessionContext,tab.agent,session?.agentTitle(tab),tab.reportedTopic].compactMap { $0 }.joined(separator:" "))
                 }
-                let saved = host.isEmpty ? historyByPath[p.path] ?? [] : []
-                // Skip the newest matching copy only. Different sessions can share a title.
-                var topics = tabs.compactMap { t in t.reportedTopic.map { (t.agent ?? "") + "|" + $0 } }
+                let saved = historyByPath[[host,p.path]]?.map(\.session) ?? []
                 let filtered = saved.filter { row in
-                    if let index = topics.firstIndex(of:row.agent + "|" + row.title) {
-                        topics.remove(at:index)
-                        return false
-                    }
                     return direct || matches(sessionContext + " " + row.agent + " " + row.title + " " + row.id.uuidString)
                 }
                 if direct || !live.isEmpty || !filtered.isEmpty {
@@ -80,7 +75,7 @@ struct SessionRows:View {
         VStack(alignment:.leading,spacing:1) {
             if let session = group.session {
                 ForEach(group.live) { tab in
-                    let loading = !compact && tab.foregroundAgent() == "Claude" && tab.agentWorking()
+                    let loading = !compact && (tab.foregroundAgent() == "Claude" || tab.foregroundAgent() == "Pi") && tab.agentWorking()
                     row(tab.agent,session.agentTitle(tab),nil,tab.state,loading:loading) {
                         m.open(group.host,session:session,tab:tab)
                     }.contextMenu { Button(L("重命名标签")) { m.renameTab(group.host,session,tab) } }
@@ -88,7 +83,12 @@ struct SessionRows:View {
             }
             ForEach(showHistory ? group.saved : []) { item in
                 row(item.agent,item.title,item.updated,nil) {
-                    m.open("",project:group.project,launch:item.launch,resumeID:item.id)
+                    m.open(group.host,project:group.project,launch:item.launch,resumeID:item.id)
+                }.contextMenu {
+                    if group.host.isEmpty {
+                        Button(item.historyAction,role:item.isCodexBase ? nil : .destructive) { m.deleteHistory([item]) }
+                            .disabled(m.busy || !m.deletingHistory.isEmpty)
+                    }
                 }
             }
         }.padding(.leading,compact ? 16 : 43)

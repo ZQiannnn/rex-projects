@@ -7,7 +7,6 @@ struct NetworkSettings: View {
     @Environment(\.dismiss) private var dismiss
     @AppStorage("tailName") private var hostname = ""
     @AppStorage("tailEnabled") private var enabled = false
-    @AppStorage("tailStartedOn") private var instance = ""
     @State private var status: NetworkNode?
     @State private var remote = ""
     @State private var endpoint = ""
@@ -121,9 +120,9 @@ struct NetworkSettings: View {
                 TextField(L("主机名，如 mac-pro"),text:$remote).frame(width:145)
                 TextField("https://mac-pro.…ts.net",text:$endpoint)
                 Button(L("添加并连接")) { add() }
-                    .disabled(busy || !NetworkNode.validName(remote) || !NetworkNode.validEndpoint(endpoint))
+                    .disabled(busy || !NetworkNode.validName(remote) || !NetworkNode.validEndpoint(endpoint.trimmingCharacters(in:.whitespacesAndNewlines)))
             }
-            Text(L("在对方的 Rex Projects 开启 Tailscale，复制它的 HTTPS 地址。添加后主机列表会随 Rex Home 同步。"))
+            Text(L("两台 Mac 用同一账号登录内置 Tailscale，粘贴对方的 HTTPS 地址即可。"))
                 .foregroundStyle(.secondary).font(.callout).fixedSize(horizontal:false,vertical:true)
             if !error.isEmpty { Text(error).foregroundStyle(.orange).lineLimit(3) }
             HStack {
@@ -191,7 +190,6 @@ struct NetworkSettings: View {
                 let result = try await Task.detached { try Rex().network(action) }.value
                 if action[0] != "login" {
                     enabled = action[0] == "on" && result.state != "disabled"
-                    instance = m.snapshots[""]?.instance ?? ""
                 }
                 waitingForLogin = action[0] != "off"
                 display(result)
@@ -200,7 +198,7 @@ struct NetworkSettings: View {
         }
     }
     private func add() {
-        let name = remote, address = endpoint
+        let name = remote, address = endpoint.trimmingCharacters(in:.whitespacesAndNewlines)
         added = ""
         busy = true
         error = ""
@@ -216,5 +214,60 @@ struct NetworkSettings: View {
                 } else { dismiss() }
             } catch { self.error = error.localizedDescription }
         }
+    }
+}
+
+struct HostEditor: View {
+    @ObservedObject var m:Model
+    let original:Rex.SavedHost
+    @Environment(\.dismiss) private var dismiss
+    @State private var name:String
+    @State private var address:String
+    @State private var saving = false
+    @State private var error = ""
+
+    init(m:Model,original:Rex.SavedHost) {
+        self.m = m
+        self.original = original
+        _name = State(initialValue:original.label)
+        _address = State(initialValue:original.editableAddress ?? "")
+    }
+
+    var body:some View {
+        let label = name.trimmingCharacters(in:.whitespacesAndNewlines)
+        let url = address.trimmingCharacters(in:.whitespacesAndNewlines)
+        let changed = original.editableAddress != nil && url != original.editableAddress
+        VStack(alignment:.leading,spacing:16) {
+            Label(L("编辑主机"),systemImage:"network").font(.headline)
+            Grid(alignment:.leading,horizontalSpacing:15,verticalSpacing:12) {
+                GridRow {
+                    Text(L("主机名称"))
+                    TextField("mac-pro",text:$name)
+                }
+                if original.editableAddress != nil {
+                    GridRow {
+                        Text(L("HTTPS 地址"))
+                        TextField("https://mac-pro.…ts.net",text:$address)
+                    }
+                }
+            }.disabled(saving)
+            if !error.isEmpty { Text(error).font(.callout).foregroundStyle(.orange) }
+            HStack {
+                if saving { ProgressView().controlSize(.small) }
+                Spacer()
+                Button(L("取消")) { dismiss() }.keyboardShortcut(.cancelAction).disabled(saving)
+                Button(L("保存")) {
+                    saving = true
+                    Task {
+                        do {
+                            try await m.changeHost(original.label,to:label,address:changed ? url : nil)
+                            dismiss()
+                        } catch { self.error = error.localizedDescription; saving = false }
+                    }
+                }.keyboardShortcut(.defaultAction)
+                    .disabled(saving || m.busy || !NetworkNode.validName(label) ||
+                              (!changed && label == original.label) || (changed && !NetworkNode.validEndpoint(url)))
+            }
+        }.padding(22).frame(width:450).interactiveDismissDisabled(saving)
     }
 }

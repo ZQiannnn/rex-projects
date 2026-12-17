@@ -8,10 +8,10 @@ struct AgentTitle: View {
 
     var body:some View {
         // A title can keep its last frame even after the agent stops working.
-        let text = AgentList.withoutSpinner(title)
+        let text = Tab.withoutSpinner(title)
         if loading && !reduceMotion {
             TimelineView(.animation(minimumInterval:0.12)) { tick in
-                let frames = AgentList.spinnerFrames
+                let frames = Tab.spinnerFrames
                 let index = Int(tick.date.timeIntervalSinceReferenceDate / 0.12) % frames.count
                 Text(verbatim:String(frames[index]) + " " + text)
             }.accessibilityLabel(text)
@@ -34,39 +34,7 @@ struct Agents: View {
         return min(maximum,max(46,proposed))
     }
 
-    private struct Entry: Identifiable {
-        let host, name, agent: String
-        let session: Session
-        let tab: Tab
-        var id:String { host + "|" + tab.id }
-        var status: String {
-            if tab.stamp.isEmpty { return L("未上报") }
-            return ["working":L("运行中"),"idle":L("空闲"),"blocked":L("等待操作"),"done":L("已完成"),"error":L("异常")][tab.state] ?? L("未知")
-        }
-        var color: Color {
-            switch tab.state {
-            case "blocked": return .orange
-            case "working": return Ink.mint
-            case "error": return .red
-            case "done": return .green
-            default: return .secondary
-            }
-        }
-    }
-    private var entries: [Entry] {
-        var result: [Entry] = []
-        for host in m.allHosts {
-            let projects = host.isEmpty ? m.catalog.projects : m.remotes[host]?.projects ?? []
-            for s in m.snapshots[host]?.sessions ?? [] {
-                let label = projects.first { s.label.hasSuffix($0.suffix) }?.name ?? s.label
-                for t in s.tabs ?? [] {
-                    guard let agent = t.agent else { continue }
-                    result.append(Entry(host:host,name:label,agent:agent,session:s,tab:t))
-                }
-            }
-        }
-        return result.sorted { $0.tab.stamp > $1.tab.stamp }
-    }
+    let entries: [AgentEntry]
 
     var body: some View {
         let agents = entries
@@ -94,7 +62,7 @@ struct Agents: View {
                     Text("Agents").font(.system(size:11.5,weight:.medium))
                     Text("\(agents.count)").font(.system(size:10.5)).monospacedDigit()
                     Spacer()
-                    let working = agents.filter { $0.tab.state == "working" }.count
+                    let working = agents.filter { $0.group == .working }.count
                     if working > 0 {
                         HStack(spacing:4) {
                             Circle().fill(Ink.mint).frame(width:5,height:5)
@@ -116,20 +84,20 @@ struct Agents: View {
                     ScrollView {
                         VStack(spacing:2) {
                             ForEach(agents) { a in
-                                Button { m.open(a.host,session:a.session,tab:a.tab) } label: {
+                                Button { m.openAgent(a) } label: {
                                     HStack(spacing:9) {
                                         AgentIcon(mark:AgentMark(rawValue:a.agent.lowercased()) ?? .codex)
                                         VStack(alignment:.leading,spacing:3) {
-                                            AgentTitle(title:a.session.agentTitle(a.tab),loading:a.tab.agentWorking())
+                                            AgentTitle(title:a.title,loading:a.tab.agentWorking(in:a.block))
                                                 .font(.system(size:12)).lineLimit(1)
-                                            Text([a.host,a.name,a.agent].filter{ !$0.isEmpty }.joined(separator:" · "))
+                                            Text(a.subtitle)
                                                 .lineLimit(1).font(.system(size:10.5)).foregroundStyle(.secondary)
                                         }
                                         Spacer(minLength:0)
-                                        Text(a.status).font(.system(size:10,weight:.regular)).foregroundStyle(a.color).fixedSize()
+                                        Text(a.group.title).font(.system(size:10,weight:.regular)).foregroundStyle(a.group.color).fixedSize()
                                     }.padding(.horizontal,7).frame(height:44).contentShape(Rectangle())
-                                        .background(.white.opacity(m.selected?.host == a.host && m.selected?.tab == a.tab.id ? 0.08 : 0),in:RoundedRectangle(cornerRadius:6))
-                                }.buttonStyle(.plain).help(a.session.agentTitle(a.tab))
+                                        .background(.white.opacity(m.selected?.host == a.host && m.selected?.block == a.block ? 0.08 : 0),in:RoundedRectangle(cornerRadius:6))
+                                }.buttonStyle(.plain).help(a.title)
                                     .contextMenu { Button(L("重命名标签")) { m.renameTab(a.host,a.session,a.tab) } }
                             }
                         }
