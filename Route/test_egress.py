@@ -1,4 +1,5 @@
 import json
+import os
 import sqlite3
 from pathlib import Path
 import subprocess
@@ -117,6 +118,47 @@ class GuardTests(unittest.TestCase):
             egress.policy(required=True)
         egress.save([])
         self.assertEqual(egress.policy(required=True), {"chain": []})
+
+    def test_switch_only_changes_fresh_launches(self):
+        import session_tools
+        egress.save(self.chain, "clearpath")
+        trusted = egress.policy(required=True)
+        self.assertTrue(egress.policy(include_switch=True)["protectNew"])
+        with patch.object(egress, "snapshot") as inspect, patch.dict(os.environ, {}, clear=True):
+            egress.protect_new(False)
+            self.assertEqual(egress.policy(required=True), trusted)
+            self.assertEqual(egress.policy(), trusted)
+            with patch("subprocess.check_output", return_value=b""), patch("controllers.profiles", return_value={}):
+                self.assertFalse(egress.status()["protectNew"])
+            with patch("os.execv") as native, patch("os.execvpe") as custom:
+                egress.launch("claude", [])
+                native.assert_called_once_with("claude", ["claude"])
+                for agent in ("codex", "pi"):
+                    egress.launch(agent, ["test"], agent=agent, env={"X":"1"})
+                    custom.assert_called_with(agent, [agent, "test"], {"X":"1"})
+                with patch.dict(os.environ, {session_tools.PARENT:"parent"}), \
+                     patch.object(session_tools, "inherit", return_value={"HTTPS_PROXY":"inherited"}):
+                    egress.launch("claude", [])
+                    custom.assert_called_with("claude", ["claude"], {"HTTPS_PROXY":"inherited"})
+            inspect.assert_not_called()
+
+    def test_switch_revalidates_before_enabling(self):
+        with self.assertRaises(ValueError):
+            egress.protect_new(True)
+        egress.save(self.chain, "nikki")
+        egress.protect_new(False)
+        saved = egress.POLICY.read_bytes()
+        for bad in ({"error":"offline"}, {"chain":[guard.GROUP, "Other"]}):
+            with patch.object(egress, "snapshot", return_value=bad), self.assertRaises(ValueError):
+                egress.protect_new(True)
+            self.assertEqual(egress.POLICY.read_bytes(), saved)
+        with patch.object(egress, "snapshot", return_value={"chain":self.chain}):
+            egress.protect_new(True)
+        self.assertTrue(egress.policy(include_switch=True)["protectNew"])
+        self.assertEqual(egress.policy(), {"chain":self.chain, "backend":"nikki"})
+        egress.save(self.chain, "nikki", protectNew=0)
+        with self.assertRaises(ValueError):
+            egress.policy(include_switch=True)
 
     def test_linked_offline_blocks_launch(self):
         egress.save(self.chain)

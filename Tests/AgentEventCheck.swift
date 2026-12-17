@@ -33,16 +33,16 @@ import Foundation
         }
         defer { stream.cancel() }
         try await Task.sleep(for:.milliseconds(400))
-        let script = #"/bin/zsh -fc 'for step in idle working done; do printf "\033]7501;state=%s:app=codex\007" "$step"; sleep 0.65; done'"#
+        let script = #"/bin/zsh -fc 'for step in idle working blocked working done; do printf "\033]7501;state=%s:app=codex\007" "$step"; sleep 0.65; done'"#
         try rex.run(["block","send","-s",id,"-b",block,script + "\r"])
-        for _ in 0..<60 {
+        for _ in 0..<100 {
             if await probe.states.last == "done" { break }
             try await Task.sleep(for:.milliseconds(50))
         }
         stream.cancel()
         await stream.value
         let seen = await probe.states
-        guard seen == ["idle","working","done"] else { throw Problem("Unexpected agent events \(seen)") }
+        guard seen == ["idle","working","blocked","working","done"] else { throw Problem("Unexpected agent events \(seen)") }
         print("PASS live Codex status updates and event stream cancellation")
     }
 }

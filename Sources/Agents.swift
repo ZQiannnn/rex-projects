@@ -1,8 +1,39 @@
 import SwiftUI
 
+// Keep the animation out of the title used for search, history and renaming.
+struct AgentTitle: View {
+    let title:String
+    let loading:Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body:some View {
+        // A title can keep its last frame even after the agent stops working.
+        let text = AgentList.withoutSpinner(title)
+        if loading && !reduceMotion {
+            TimelineView(.animation(minimumInterval:0.12)) { tick in
+                let frames = AgentList.spinnerFrames
+                let index = Int(tick.date.timeIntervalSinceReferenceDate / 0.12) % frames.count
+                Text(verbatim:String(frames[index]) + " " + text)
+            }.accessibilityLabel(text)
+        } else {
+            Text(text)
+        }
+    }
+}
+
 struct Agents: View {
     @ObservedObject var m: Model
+    let availableHeight:CGFloat
     @AppStorage("showAgents") private var expanded = true
+    @AppStorage("projectAgentsHeight") private var savedHeight = 0.0
+    @GestureState private var draggedHeight:CGFloat?
+
+    private func listHeight(_ proposed:CGFloat) -> CGFloat {
+        // Reserve the divider, header and padding, plus room for the project tree.
+        let maximum = max(0,availableHeight - 41 - 86)
+        return min(maximum,max(46,proposed))
+    }
+
     private struct Entry: Identifiable {
         let host, name, agent: String
         let session: Session
@@ -39,6 +70,24 @@ struct Agents: View {
 
     var body: some View {
         let agents = entries
+        let base = listHeight(savedHeight > 0 ? CGFloat(savedHeight) : CGFloat(min(agents.count,3) * 46))
+        Divider().overlay {
+            if expanded && !agents.isEmpty {
+                Color.clear.frame(height:10).contentShape(Rectangle())
+                    .onHover { over in
+                        if over { NSCursor.resizeUpDown.push() }
+                        else { NSCursor.pop() }
+                    }
+                    .gesture(DragGesture(minimumDistance:1,coordinateSpace:.global)
+                        .updating($draggedHeight) { value,state,transaction in
+                            transaction.disablesAnimations = true
+                            state = listHeight(base - value.translation.height)
+                        }
+                        .onEnded { value in
+                            savedHeight = listHeight(base - value.translation.height)
+                        })
+            }
+        }.zIndex(1)
         VStack(spacing:4) {
             Button { expanded.toggle() } label: {
                 HStack(spacing:7) {
@@ -71,7 +120,8 @@ struct Agents: View {
                                     HStack(spacing:9) {
                                         AgentIcon(mark:AgentMark(rawValue:a.agent.lowercased()) ?? .codex)
                                         VStack(alignment:.leading,spacing:3) {
-                                            Text(a.session.agentTitle(a.tab)).font(.system(size:12)).lineLimit(1)
+                                            AgentTitle(title:a.session.agentTitle(a.tab),loading:a.tab.agentWorking())
+                                                .font(.system(size:12)).lineLimit(1)
                                             Text([a.host,a.name,a.agent].filter{ !$0.isEmpty }.joined(separator:" · "))
                                                 .lineLimit(1).font(.system(size:10.5)).foregroundStyle(.secondary)
                                         }
@@ -83,7 +133,7 @@ struct Agents: View {
                                     .contextMenu { Button(L("重命名标签")) { m.renameTab(a.host,a.session,a.tab) } }
                             }
                         }
-                    }.frame(height:CGFloat(min(agents.count,3))*46)
+                    }.frame(height:draggedHeight ?? base)
                 }
             }
         }.padding(.horizontal,9).padding(.vertical,6)

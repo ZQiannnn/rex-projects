@@ -164,6 +164,8 @@ class ClashTests(unittest.TestCase):
             self.manage("activate",id=item["id"],port=self.port,chain=self.chain)
             self.assertEqual(self.manage("list")["current"],item["id"])
             self.assertEqual(egress.policy()["profile"],item["id"])
+            egress.protect_new(False)
+            self.assertEqual(egress.protect_new(True)["profile"],item["id"])
             self.assertEqual(egress.snapshot(egress.policy())["chain"],self.chain)
             with self.assertRaises(ValueError): self.manage("remove",id=item["id"])
         self.manage("remove",id=a["id"])
@@ -197,6 +199,16 @@ class ClashTests(unittest.TestCase):
         file.symlink_to(controllers.FILE)
         self.assertEqual(self.manage("list")["detected"],[])
         with self.assertRaises(ValueError): controllers.prepare(dict(args,source="/tmp/other"))
+
+    def test_flclash_rs_only_offers_import_with_controller(self):
+        path = controllers.HOME / "Library/Application Support/com.follow.clash.rs/config.yaml"
+        path.parent.mkdir(parents=True)
+        path.write_text('mixed-port: 7890\nexternal-controller: ""\n')
+        self.assertEqual(self.manage("list")["detected"], [])
+        path.write_text("external-controller: 127.0.0.1:9090\n")
+        rows = self.manage("list")["detected"]
+        self.assertEqual([(r["name"], r["address"]) for r in rows],
+                         [("FlClash RS", "http://127.0.0.1:9090")])
 
     def test_local_unix_controller(self):
         import socketserver

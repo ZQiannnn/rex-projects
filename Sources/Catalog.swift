@@ -47,6 +47,10 @@ struct Project: Codable, Identifiable, Equatable {
     var color: String?
     var discovered = false
     var id: String { path }
+    var isHome: Bool { path == Catalog.home.path }
+    func usesHomeIcon(local:Bool) -> Bool {
+        local ? isHome : name.lowercased() == "home"
+    }
     var key: String { SHA256.hash(data: Data(path.utf8)).prefix(5).map { String(format: "%02x", $0) }.joined() }
     var suffix: String { " · " + key }
     // Derive a display color for unassigned gray without rewriting the catalog.
@@ -82,6 +86,21 @@ struct Catalog: Codable, Equatable {
     var projects: [Project] = []
     var hidden: Set<String> = []
 
+    // Only the local catalog belongs to this account. A remote catalog must
+    // never acquire the current Mac's home directory when it is decoded.
+    mutating func pinHome() {
+        let path = Self.home.path
+        var entry = Project(path:path,name:"Home",color:"#12a594")
+        if let index = projects.firstIndex(where:{ $0.isHome }) {
+            entry = projects.remove(at:index)
+            entry.parent = nil
+            entry.discovered = false
+            if entry.name == Self.home.lastPathComponent { entry.name = "Home" }
+        }
+        hidden.remove(path)
+        projects.insert(entry,at:0)
+    }
+
     static func load(_ url: URL) throws -> Catalog {
         let value = try JSONDecoder().decode(Catalog.self, from: Data(contentsOf: url))
         let paths = Set(value.projects.map(\.path))
@@ -105,13 +124,14 @@ struct Catalog: Codable, Equatable {
     }
 
     mutating func remove(_ p: Project) {
+        guard !p.isHome else { return }
         if p.parent != nil { hidden.insert(p.path) }
         projects.removeAll { $0.path == p.path || $0.parent == p.path }
     }
 
     mutating func move(_ path: String, _ delta: Int) {
         guard let i = projects.firstIndex(where: { $0.path == path }) else { return }
-        let siblings = projects.indices.filter { projects[$0].parent == projects[i].parent }
+        let siblings = projects.indices.filter { !projects[$0].isHome && projects[$0].parent == projects[i].parent }
         if let pos = siblings.firstIndex(of: i), siblings.indices.contains(pos + delta) {
             projects.swapAt(i, siblings[pos + delta])
         }

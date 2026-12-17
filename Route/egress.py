@@ -31,7 +31,7 @@ def validate(chain, backend="lumaroute"):
     return chain
 
 
-def policy(*, required=False):
+def policy(*, required=False, include_switch=False):
     try:
         cfg = json.loads(POLICY.read_text())
     except FileNotFoundError:
@@ -46,6 +46,11 @@ def policy(*, required=False):
     if backend not in mihomo_guard.CLIENTS:
         raise ValueError("未知联动客户端")
     result = {"chain": validate(cfg.get("chain"), backend), "backend": backend}
+    # Keep the launch preference out of the policy compared by live watchers.
+    if type(cfg.get("protectNew", True)) is not bool:
+        raise ValueError("联动配置无效")
+    if include_switch:
+        result["protectNew"] = cfg.get("protectNew", True)
     if backend == "clash":
         import controllers
         profile = cfg.get("profile")
@@ -59,6 +64,23 @@ def save(chain, backend="lumaroute", **extra):
     with tempfile.NamedTemporaryFile(mode="w", dir=POLICY.parent, delete=False) as f:
         json.dump({"chain": chain, "backend": backend, **extra} if chain else {"chain": []}, f)
     os.replace(f.name, POLICY)
+
+
+def protect_new(enabled):
+    cfg = policy(include_switch=True)
+    if not cfg["chain"]:
+        raise ValueError("请先验证并确认策略链")
+    if enabled:
+        state = snapshot(cfg)
+        if state.get("error"):
+            raise ValueError(state["error"])
+        if state.get("chain") != cfg["chain"]:
+            raise ValueError("策略链已变化，请重新确认")
+    if policy(include_switch=True) != cfg:
+        raise ValueError("联动设置已变化，正在重新确认")
+    cfg["protectNew"] = enabled
+    save(**cfg)
+    return cfg
 
 
 def snapshot(cfg):
@@ -119,7 +141,7 @@ def session_event(pid, detail, reason=None):
 
 
 def status(track=False):
-    cfg = policy()
+    cfg = policy(include_switch=True)
     with closing(history_db()) as db:
         cfg["events"] = [dict(r) for r in db.execute("SELECT * FROM lifecycle ORDER BY id DESC LIMIT 6")]
         cfg["actions"] = [dict(r) for r in db.execute("SELECT * FROM actions ORDER BY id DESC LIMIT 2")]
@@ -131,6 +153,7 @@ def status(track=False):
     cfg["paused"] = [r["pid"] for r in sessions if r["reason"]]
     cfg["pauseReason"] = next((r["reason"] for r in sessions if r["reason"]), "")
     cfg["linked"] = bool(cfg["chain"])
+    cfg["protectNew"] = cfg.get("protectNew", cfg["linked"])
     import controllers
     try:
         items = controllers.listing(cfg, controllers.profiles(), detect=False)["items"]
@@ -141,7 +164,7 @@ def status(track=False):
     except (OSError, ValueError, KeyError):
         # A stale inactive profile must not disrupt active protection.
         cfg["controllers"] = []
-    cfg["client"] = snapshot(cfg) if cfg["linked"] else {}
+    cfg["client"] = snapshot(cfg) if cfg["linked"] and (cfg["protectNew"] or sessions) else {}
     if track and len(guards) != len(sessions):
         with closing(history_db()) as db, db:
             for r in guards:
@@ -233,7 +256,8 @@ def protected_codex(command, env, prefix=()):
 
 def launch(binary, args, *, agent="claude", env=None, bypass_url=None):
     command = [binary, *args]
-    cfg = policy()
+    cfg = policy(include_switch=True)
+    protect = cfg.pop("protectNew", True)
     strict = cfg.get("backend") in ("clearpath", "nikki", "clash")
     import session_tools
     if session_tools.PARENT in os.environ:
@@ -244,6 +268,11 @@ def launch(binary, args, *, agent="claude", env=None, bypass_url=None):
             command = protected_codex(command, inherited)
         os.execvpe(binary, command, inherited)
         return
+    # Nested tools above keep their parent's live gate even after switching off.
+    if not protect:
+        if env is not None:
+            return os.execvpe(binary, command, env)
+        return os.execv(binary, command)
     if not strict:
         if env is not None:
             os.execvpe(binary, command, env)
@@ -304,7 +333,7 @@ def supervise(command, env=None, *, disconnect=None, trusted=None):
 
 def main():
     p = argparse.ArgumentParser()
-    p.add_argument("action", choices=("controllers", "show", "probe", "trust", "disable", "watch",
+    p.add_argument("action", choices=("controllers", "show", "probe", "trust", "disable", "protect-new", "watch",
                                       "watch-adopted", "tick", "status"))
     p.add_argument("--client", choices=mihomo_guard.CLIENTS, default="lumaroute")
     p.add_argument("--credentials-stdin", action="store_true")
@@ -316,7 +345,11 @@ def main():
             p.error("missing session identity")
         watch(int(a.value), a.birth if a.action == "watch-adopted" else None)
         return
-    if a.action == "controllers":
+    if a.action == "protect-new":
+        if a.value not in ("on", "off"):
+            p.error("expected on or off")
+        result = protect_new(a.value == "on")
+    elif a.action == "controllers":
         import controllers
         payload = json.load(sys.stdin)
         try:

@@ -71,7 +71,6 @@ private struct Preferences: View {
     @ObservedObject var model: Model
     @ObservedObject var routes: RoutePanelState
     @AppStorage("preferencesPage") private var page = PreferencePage.general
-    @AppStorage("showAgents") private var agents = true
     @AppStorage("terminalSize") private var terminalSize = 13
     @AppStorage("projectSize") private var projectSize = 12
     @AppStorage("railWidth") private var railWidth = 264.0
@@ -237,7 +236,6 @@ private struct Preferences: View {
                     Slider(value:$railWidth,in:246...420,step:1).frame(width:170)
                     Text("\(Int(railWidth)) pt").monospacedDigit().frame(width:52,alignment:.trailing)
                 }
-                Toggle(L("展开左下角的 Agents"),isOn:$agents)
             }
             group("Ghostty") {
                 HStack { Text(L("终端字号")); Spacer(); Stepper("\(terminalSize) pt",value:$terminalSize,in:8...36) }
@@ -254,7 +252,6 @@ private struct Preferences: View {
                     terminalSize = 13
                     projectSize = 12
                     railWidth = 264
-                    agents = true
                 }
             }
         }.monospacedDigit()
@@ -306,8 +303,11 @@ private struct Preferences: View {
                 }
             }.help(L("路由选择在下次启动 Claude、Codex 或 Pi 时生效。"))
             group(L("出口保护")) {
+                Toggle(L("启用出口保护"),isOn:routes.protection)
+                    .toggleStyle(.switch).tint(Ink.mint)
+                    .disabled(routes.changingProtection || routes.exit.protectNew == nil)
                 HStack {
-                    Image(systemName:"shield").foregroundStyle(routes.exit.alarm ? Color.orange : Ink.mint)
+                    Image(systemName:"shield").foregroundStyle(routes.exit.tint)
                     Text(routes.exit.name.isEmpty ? L("本机") : routes.exit.name)
                     Spacer()
                     Text(routes.exit.state).foregroundStyle(.secondary)
@@ -331,6 +331,8 @@ private struct Preferences: View {
                 }
             }
             group(L("工作区")) {
+                key(L("工作区首页"),"⇧⌘H")
+                key(L("项目视图 / Agent 视图"),"⌥⌘1   /   ⌥⌘2")
                 key(L("添加项目 / 搜索项目"),"⌘O   /   ⌘P")
                 key(L("新建终端 / 关闭分屏或标签"),"⌘T   /   ⌘W")
                 key(L("向右分屏 / 向下分屏"),"⌘D   /   ⇧⌘D")

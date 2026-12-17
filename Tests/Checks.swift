@@ -23,6 +23,97 @@ import Foundation
             precondition(result == nil)
         }
         print("PASS fragmented 192 KiB terminal replay, live boundary and truncated frames")
+        do {
+            var images = TerminalImages()
+            let transfer = "\u{1b}7\u{1b}[11;3H\u{1b}_Ga=T,t=d,f=100,c=30,r=8,q=2,i=49408,m=1,C=1;iVBORw0K\u{1b}\\"
+                         + "\u{1b}_Gm=0,q=2;Ggo=\u{1b}\\\u{1b}8"
+            for byte in transfer.utf8 { _ = images.consume(Data([byte])) }
+            precondition(images.images.count == 1)
+            let first = images.images[0]
+            precondition(first.cells == CGRect(x:2,y:10,width:30,height:8))
+            let prefix = String(repeating:"\n",count:19)
+            let source = NSHomeDirectory()+"/Pictures/My Screen.png"
+            precondition(first.originalPath(in:prefix+source) == source)
+            for unsafe in ["/etc/sample.png",source+"/../other.png","https://example.org/x.png","title\n"+source] {
+                precondition(first.originalPath(in:prefix+unsafe) == nil)
+            }
+            func feed(_ text:String) { _ = images.consume(Data(text.utf8)) }
+            feed(transfer.replacingOccurrences(of:"11;",with:"22;").replacingOccurrences(of:"49408",with:"49409"))
+            precondition(images.images.count == 2)
+            feed("\u{1b}_Ga=d,d=I,i=49408,q=2;\u{1b}\\")
+            precondition(images.images.map(\.id) == [49409])
+            feed("\u{1b}[2J")
+            feed(transfer.replacingOccurrences(of:"t=d",with:"t=f"))
+            feed(transfer.replacingOccurrences(of:"iVBORw0K",with:"abcdefgh"))
+            precondition(images.images.isEmpty)
+            print("PASS fragmented inline images, positions, local captions, delete, clear and invalid payloads")
+        }
+        do {
+            func links(_ line:String,_ row:Int = 0,_ columns:Int = 160,local:Bool = true) -> [TerminalLink] {
+                TerminalLink.links(in:line,row:row,columns:columns,local:local,directory:"/Users/test")
+            }
+            let path = "/private/tmp/claude-501/s/123/scratchpad/con/s1.png"
+            let first = links("- 规则页： "+path)
+            precondition(first.count == 1 && first[0].url.path == path && first[0].columns.lowerBound == 11)
+            let wrapped = String(path.prefix(24))+"\n"+String(path.dropFirst(24))
+            let hit = links(wrapped,1,24).first!
+            precondition(hit.url.path == path)
+            let segments = hit.segments(row:1,columns:24,rows:3)
+            precondition(segments.map { $0.row } == [0,1,2])
+            precondition(segments.map { $0.columns } == [0..<24,0..<24,0..<(path.count-48)])
+            precondition(links(wrapped,0,24).first?.segments(row:0,columns:24,rows:3).map { $0.columns } == segments.map { $0.columns })
+            let quoted = links("报告： '/Users/test/hello World/file.pdf'。").first!
+            precondition(quoted.columns == 8..<40)
+            let query = links("URL https://example.org/test?a=1&b=2。").first!
+            precondition(query.columns == 4..<36)
+            precondition(links(path,local:false).isEmpty)
+            precondition(links("https://example.org/a?q=1。",local:false).first?.url.absoluteString == "https://example.org/a?q=1")
+            precondition(links("file://remote/dir/no.txt").isEmpty && links("ssh://host/dir/a.png").isEmpty)
+            precondition(links("README.md ./docs/intro.md:12:7").map{ $0.url.path } == ["/Users/test/README.md","/Users/test/docs/intro.md"])
+            precondition(links("'/Users/test/demo file.pdf'").first?.url.path == "/Users/test/demo file.pdf")
+            precondition(links("localhost:8080/path www.example.org").map{ $0.url.scheme } == ["http","https"])
+            precondition(links("2. 找一个会调 /execute/simple 的功能，用普通账号走一遍").isEmpty)
+            precondition(links("`/api/v1/jobs/123` '/execute/simple'").isEmpty)
+            precondition(links("/execute/\nsimple",1,9).isEmpty)
+            precondition(links("/execute/simple /usr/bin/env /Users/test/report.pdf").map { $0.url.path } ==
+                         ["/usr/bin/env","/Users/test/report.pdf"])
+            precondition(links("https://example.org/execute/simple localhost:8080/execute/simple").map { $0.url.scheme } ==
+                         ["https","http"])
+            precondition(links("file:///execute/simple").first?.url.isFileURL == true)
+            print("PASS terminal link columns, wrapping, local paths, web URLs and remote isolation")
+        }
+        do {
+            let root = Project(path:"/demo",name:"atlas")
+            var tab = Tab(id:"tab",title:"Terminal",state:"blocked",stamp:"3",block:"shell",
+                          tiles:["shell","a","b"].map { Tile(id:$0,rect:[]) },agent:"Claude",task:"Other pane",
+                          liveAgents:["a":"Claude","b":"Codex"],
+                          reports:["a":.init(state:"blocked",stamp:"3",task:"Review"),
+                                   "b":.init(state:"done",stamp:"2",task:"Ship")])
+            func list(_ read:[String:String] = [:]) -> AgentList {
+                let s = Session(id:"s",label:root.label(in:[root]),active:tab.id,tabs:[tab])
+                return AgentList(entries:AgentEntry.entries(host:"studio",projects:[root],snapshot:Snapshot(sessions:[s]),read:read))
+            }
+            let all = list()
+            precondition(all.entries.count == 2 && all.badge?.group == .blocked && all.badge?.count == 1)
+            let matches = all.matching("studio ATLAS codex ship")
+            precondition(matches.count == 1 && matches[0].block == "b" && matches[0].group == .unread)
+            precondition(list(["b":"2"]).matching("Ship").first?.group == .done)
+            precondition(list(["b":"1"]).matching("Ship").first?.group == .unread)
+            let local = AgentEntry.entries(host:"",projects:[root],snapshot:Snapshot(sessions:[all.entries[0].session]),read:[:])
+            let history = (0..<3).map { i in
+                SavedSession(id:UUID(),agent:"Codex",path:root.path,title:i == 2 ? "Notes" : "Ship",
+                             updated:Date(timeIntervalSince1970:Double(3-i)))
+            }
+            let rows = AgentHistory.rows(history,projects:[root],live:local,query:"ATLAS codex")
+            precondition(rows.map(\.id) == [history[1].id,history[2].id])
+            precondition(AgentHistory.rows(history,projects:[root],live:all.entries,query:"Ship").count == 2)
+            precondition(AgentHistory.rows(history,projects:[],live:[],query:"").isEmpty)
+            precondition(AgentHistory.rows(history,projects:[root],live:[],query:history[1].id.uuidString).first?.id == history[1].id)
+            print("PASS local Agent history search, live deduplication and original resume IDs")
+            tab.liveAgents = nil
+            precondition(list().entries.isEmpty)
+            print("PASS agent grouping, pane identity, unread status, badge priority, remote search and shell exclusion")
+        }
         var project = Project(path:"/example",name:"Example",color:"#808080")
         var branch = Project(path:"/feature",name:"Feature",parent:project.path)
         let accent = project.displayRGB(in:[project,branch])
@@ -88,7 +179,72 @@ import Foundation
             }
             let active = Tab(id:"1",title:"Codex",state:"idle",stamp:"",block:nil,tiles:nil,agent:"Codex",task:nil,terminalTitle:"Build QA | sample")
             precondition(active.topic == "Build QA")
+            var mixed = Tab(id:"2",title:"Codex",state:"working",stamp:"",block:"a",tiles:nil,agent:"Codex",task:nil,
+                            liveAgents:["a":"Claude","b":"Pi","c":"Codex"])
+            precondition(mixed.foregroundAgent() == "Claude")
+            precondition(mixed.foregroundAgent(in:"b") == "Pi" && mixed.foregroundAgent(in:"c") == "Codex")
+            precondition(mixed.foregroundAgent(in:"shell") == nil)
+            precondition(!mixed.agentWorking())
+            mixed.reports = ["a":.init(state:"working",stamp:"1",task:nil),
+                             "c":.init(state:"working",stamp:"1",task:nil)]
+            precondition(mixed.agentWorking() && mixed.agentWorking(in:"c") && !mixed.agentWorking(in:"b"))
+            mixed.reports?["a"] = .init(state:"done",stamp:"2",task:nil)
+            precondition(!mixed.agentWorking())
+            precondition(AgentList.withoutSpinner("⠧ Build QA") == "Build QA")
+            precondition(AgentList.withoutSpinner("Build ⠧ QA") == "Build ⠧ QA")
+            var attention = AgentAttention()
+            func sample(_ state:String,_ active:Bool = false,server:String = "1",partial:Bool = false)
+                -> (send:[String:AgentEntry],remove:Set<String>) {
+                mixed.reports?["c"] = .init(state:state,stamp:UUID().uuidString,task:"private text")
+                let session = Session(id:"s",label:"demo",active:"2",tabs:[mixed])
+                let snapshot = Snapshot(instance:server,sessions:[session],incomplete:partial)
+                return attention.update(host:"",snapshot:snapshot,active:active)
+            }
+            precondition(sample("blocked").send.isEmpty)
+            for state in ["working","done","idle","error","unknown"] { precondition(sample(state).send.isEmpty) }
+            precondition(sample("blocked",true).send.isEmpty && sample("blocked").send.isEmpty)
+            precondition(sample("working").send.isEmpty)
+            let prompts = sample("blocked").send
+            precondition(prompts.count == 1 && prompts.values.first?.block == "c")
+            precondition(!prompts.keys.first!.contains("private text") && sample("blocked").send.isEmpty)
+            mixed.reports?["a"] = .init(state:"blocked",stamp:"3",task:nil)
+            let second = sample("blocked").send
+            precondition(second.count == 1 && second.values.first?.block == "a")
+            precondition(sample("working").remove == Set(prompts.keys))
+            precondition(sample("blocked").send.keys.first == prompts.keys.first)
+            precondition(sample("blocked",server:"2").send.isEmpty)
+            precondition(sample("working",partial:true).send.isEmpty && sample("blocked").send.isEmpty)
+            _ = attention.update(host:"",snapshot:nil,active:false)
+            precondition(sample("blocked").send.isEmpty)
+            mixed.liveAgents = nil
+            precondition(sample("blocked").remove.count == 2)
+            print("PASS background input alerts, foreground suppression, split deduplication and reconnect")
+            precondition(mixed.foregroundAgent() == nil)
+            print("PASS project tree follows focused agent, shell and process exit")
             print("PASS project-specific Claude, Pi and Codex titles, archive filtering and partial transcripts")
+        }
+        do {
+            let url = dir.appendingPathComponent("preview.md")
+            let source = """
+            # Preview
+
+            - [Guide](guide.md)
+
+            | File | Value |
+            | --- | --- |
+            | md | one |
+
+            ```swift
+            print(1)
+            ```
+            """
+            try source.write(to:url,atomically:true,encoding:.utf8)
+            let doc = try MarkdownDocument(url:url)
+            precondition(doc.source == source && doc.blocks.count == 4)
+            precondition(doc.blocks[1].marker != nil && doc.blocks[2].table.count == 2)
+            precondition(doc.blocks[1].text.runs.first?.link?.lastPathComponent == "guide.md")
+            precondition(String(doc.blocks[3].text.characters).contains("print(1)"))
+            print("PASS Markdown headings, lists, links, tables, code and source")
         }
         let root = dir.appendingPathComponent("带 空格 $x")
         let tree = dir.appendingPathComponent("tree")
@@ -123,6 +279,27 @@ import Foundation
         try Catalog().save(to:out)
         let empty = try Catalog.load(out)
         precondition(empty.projects.isEmpty && empty.hidden.isEmpty)
+        do {
+            var local = empty
+            local.pinHome()
+            local.add(Catalog.home)
+            let home = local.projects[0]
+            precondition(local.projects.count == 1 && home.isHome && home.name == "Home")
+            let other = Project(path:"/demo/Home",name:"Home")
+            let repo = Project(path:"/demo/repo",name:"Repo")
+            let imported = Project(path:Catalog.home.path,name:"Home",color:"#127654")
+            var migrated = Catalog(projects:[other,repo,imported],hidden:[Catalog.home.path])
+            migrated.pinHome()
+            migrated.pinHome()
+            migrated.move(repo.path,-1)
+            migrated.move(repo.path,-1)
+            migrated.move(imported.path,1)
+            migrated.remove(imported)
+            precondition(migrated.projects == [imported,repo,other] && migrated.hidden.isEmpty)
+            precondition(imported.usesHomeIcon(local:true) && !other.usesHomeIcon(local:true))
+            precondition(imported.suffix == home.suffix)
+            print("PASS local Home defaults, migration, fixed position and same-name folders")
+        }
         try catalog.save(to:out)
         let copy = try Catalog.load(out)
         precondition(copy == catalog)

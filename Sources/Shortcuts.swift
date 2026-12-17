@@ -82,6 +82,11 @@ extension ProjectsWindow: NSMenuItemValidation {
             entry.representedObject = command
             entry.keyEquivalentModifierMask = flags
         }
+        add(L("工作区首页"),"h","home",[.command,.shift])
+        add(L("项目视图"),"1","projectsView",[.option,.command])
+        add(L("Agent 视图"),"2","agentsView",[.option,.command])
+        add(L("搜索项目或会话"),"p","projectSearch")
+        menu.addItem(.separator())
         for action in [Launch.terminal] + Launch.allCases.filter({ $0 != .terminal }) {
             add(action.title,action.key,action.short,action == .terminal ? .command :
                 action.shiftedShortcut ? [.command,.option,.shift] : [.command,.option])
@@ -111,7 +116,8 @@ extension ProjectsWindow: NSMenuItemValidation {
     func validateMenuItem(_ item:NSMenuItem) -> Bool {
         guard let id = item.representedObject as? String, let window, window.isKeyWindow,
               window.attachedSheet == nil else { return false }
-        if ["close","window","zoom","increase","decrease","reset"].contains(id) { return true }
+        if id == "home" { return model.selected != nil }
+        if ["projectsView","agentsView","projectSearch","close","window","zoom","increase","decrease","reset"].contains(id) { return true }
         guard let selection = model.selected, let session = model.currentSession else { return false }
         if let index = Int(id.dropFirst(3)), id.hasPrefix("tab") { return index <= (session.tabs?.count ?? 0) }
         if id == Launch.pi.short && model.selected?.host != "" { return false }
@@ -123,7 +129,13 @@ extension ProjectsWindow: NSMenuItemValidation {
     }
     @objc func command(_ sender:NSMenuItem) {
         guard let id = sender.representedObject as? String, let window, window.attachedSheet == nil else { return }
+        if id == "projectsView" || id == "agentsView" {
+            UserDefaults.standard.set(id == "agentsView",forKey:"agentsView")
+            return
+        }
+        if id == "projectSearch" { model.sidebarSearchRequest += 1; return }
         if id == "zoom" { window.performZoom(nil); return }
+        if id == "home" { model.selected = nil; return }
         if id == "window" || (id == "close" && model.selected == nil) { window.performClose(nil); return }
         if ["increase","decrease","reset"].contains(id) {
             let prefs = UserDefaults.standard

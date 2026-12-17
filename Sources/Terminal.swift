@@ -1,11 +1,13 @@
 import SwiftUI
 import GhosttyTerminal
+import GhosttyKit
 
 extension Notification.Name {
     static let focusRexTerminal = Notification.Name("rex.focusTerminal")
 }
 
 @MainActor private enum Renderer {
+    static let paddingX: CGFloat = 12, paddingY: CGFloat = 10
     static let controller = TerminalController(configSource:.generated("""
         font-family = Maple Mono NF CN
         font-size = 13
@@ -31,8 +33,8 @@ extension Notification.Name {
         cursor-style-blink = true
         cursor-color = 83dcce
         selection-background = 425571
-        window-padding-x = 12
-        window-padding-y = 10
+        window-padding-x = \(Int(paddingX))
+        window-padding-y = \(Int(paddingY))
         copy-on-select = clipboard
         clipboard-paste-protection = true
         clipboard-read = deny
@@ -42,6 +44,222 @@ extension Notification.Name {
 
 final class NativeTerminalView: AppTerminalView {
     var localTerminal = false
+    var images: [TerminalImages.Image] = []
+    var atBottom = true
+    var viewportText: (() -> String?)?
+    private var consumedClick = false
+
+    var viewport: TerminalGridMetrics? {
+        didSet { clearHover() }
+    }
+    var projectPath: String?
+    var workingDirectory: String?
+    private var pendingLink: (cell:TerminalViewportCell,url:URL)?
+    var hoveredURL: String?
+    private var hover: (row:Int,until:TimeInterval,links:[TerminalLink])?
+    private let underline = CAShapeLayer()
+    private var linkModifiers: Any?
+    private var columns: Int { Int(viewport?.columns ?? 0) }
+
+    private func cell(at event:NSEvent) -> TerminalViewportCell? {
+        guard event.modifierFlags.intersection([.control,.option,.shift]).isEmpty else { return nil }
+        return viewportCell(at:convert(event.locationInWindow,from:nil))
+    }
+
+    private func image(at cell:TerminalViewportCell) -> TerminalImages.Image? {
+        guard atBottom else { return nil }
+        return images.last { $0.cells.contains(CGPoint(x:cell.column,y:cell.row)) }
+    }
+
+    private func link(at cell:TerminalViewportCell, hovering:Bool = false) -> TerminalLink? {
+        let now = ProcessInfo.processInfo.systemUptime
+        if hovering, let hover, hover.row == cell.row, hover.until > now {
+            return hover.links.first { $0.columns.contains(cell.column) }
+        }
+        guard let text = viewportText?() else { return nil }
+        let links = TerminalLink.links(in:text,row:cell.row,columns:columns,local:localTerminal,
+                                       directory:workingDirectory ?? projectPath)
+        hover = (cell.row,now+0.15,links)
+        return links.first { $0.columns.contains(cell.column) }
+    }
+
+    // A label such as "!74" has no address in the visible text. Ask Ghostty
+    // synchronously for the hyperlink at this cell. Shift bypasses mouse
+    // reporting only for this hit test. No synthetic click goes to the CLI.
+    private func nativeLink(at point:CGPoint) -> URL? {
+        let mods:TerminalInputModifiers = isMouseCaptured ? [.shift,.super_] : .super_
+        hoveredURL = nil
+        // Force a cell transition if Command was pressed after hovering.
+        sendMousePos(x:-1,y:-1,modifiers:mods)
+        // End the probe immediately. Leaving Ghostty in its Command-hover
+        // state changes an already underlined OSC 8 label to a double line.
+        defer { sendMousePos(x:-1,y:-1,modifiers:mods) }
+        sendMousePos(x:point.x,y:bounds.height-point.y,modifiers:mods)
+        guard let raw = hoveredURL else { return nil }
+        return TerminalLink.target(raw,local:localTerminal,directory:workingDirectory ?? projectPath)
+    }
+
+    private func target(at cell:TerminalViewportCell,event:NSEvent) -> URL? {
+        nativeLink(at:convert(event.locationInWindow,from:nil)) ?? link(at:cell)?.url
+    }
+
+    // Ghostty uses top-left coordinates in points. A wrapped link's offsets
+    // are relative to the hit row and can extend past either edge.
+    private func segments(_ link:TerminalLink,row:Int) -> [CGRect] {
+        guard let viewport, columns > 0, viewport.cellWidthPixels > 0, viewport.cellHeightPixels > 0 else { return [] }
+        let scale = window?.backingScaleFactor ?? 1
+        let w = CGFloat(viewport.cellWidthPixels)/scale, h = CGFloat(viewport.cellHeightPixels)/scale
+        return link.segments(row:row,columns:columns,rows:Int(viewport.rows)).map { line in
+            CGRect(x:Renderer.paddingX+CGFloat(line.columns.lowerBound)*w,y:Renderer.paddingY+CGFloat(line.row)*h,
+                   width:CGFloat(line.columns.count)*w,height:h)
+        }
+    }
+
+    private func endLinkHover() {
+        if let linkModifiers {
+            NSEvent.removeMonitor(linkModifiers)
+            self.linkModifiers = nil
+            if NSCursor.current == .pointingHand { NSCursor.iBeam.set() }
+        }
+        underline.removeFromSuperlayer()
+    }
+
+    func clearHover() {
+        hover = nil
+        endLinkHover()
+    }
+
+    private func linkCursor(_ flags:NSEvent.ModifierFlags) {
+        (flags.contains(.command) ? NSCursor.pointingHand : .iBeam).set()
+    }
+
+    private func updateHover(at cell:TerminalViewportCell?,flags:NSEvent.ModifierFlags) {
+        guard let cell else { clearHover(); NSCursor.iBeam.set(); return }
+        if image(at:cell) != nil {
+            clearHover()
+            NSCursor.zoomIn.set()
+        } else if let link = link(at:cell,hovering:true) {
+            let path = CGMutablePath()
+            for rect in segments(link,row:cell.row) {
+                path.addRect(CGRect(x:rect.minX,y:bounds.height-rect.maxY+1,width:rect.width,height:1))
+            }
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            underline.frame = bounds
+            underline.fillColor = NSColor(Ink.mint).cgColor
+            underline.path = path
+            if underline.superlayer !== layer { layer?.addSublayer(underline) }
+            CATransaction.commit()
+            // Only the pane under the pointer should react to Command, even
+            // when another pane has keyboard focus. Never consume the event.
+            if linkModifiers == nil {
+                linkModifiers = NSEvent.addLocalMonitorForEvents(matching:.flagsChanged) { [weak self] event in
+                    if let self, let window = self.window, window.isKeyWindow, window.attachedSheet == nil,
+                       self.visibleRect.contains(self.convert(window.mouseLocationOutsideOfEventStream,from:nil)) {
+                        self.linkCursor(event.modifierFlags)
+                    }
+                    return event
+                }
+            }
+            linkCursor(flags)
+        } else {
+            endLinkHover()
+            if NSCursor.current == .zoomIn || NSCursor.current == .pointingHand { NSCursor.iBeam.set() }
+        }
+    }
+
+    override func mouseMoved(with event:NSEvent) {
+        super.mouseMoved(with:event)
+        guard event.type == .mouseMoved else { return }
+        updateHover(at:cell(at:event),flags:event.modifierFlags)
+        if event.modifierFlags.contains(.command), linkModifiers == nil, cell(at:event) != nil,
+           NSCursor.current != .zoomIn {
+            let target = nativeLink(at:convert(event.locationInWindow,from:nil))
+            (target == nil ? NSCursor.iBeam : .pointingHand).set()
+        }
+    }
+
+    override func flagsChanged(with event:NSEvent) {
+        super.flagsChanged(with:event)
+        guard linkModifiers == nil, let window, window.attachedSheet == nil else { return }
+        let point = convert(window.mouseLocationOutsideOfEventStream,from:nil)
+        guard visibleRect.contains(point) else { return }
+        if event.modifierFlags.contains(.command) {
+            if NSCursor.current != .zoomIn {
+                (nativeLink(at:point) == nil ? NSCursor.iBeam : .pointingHand).set()
+            }
+        } else if NSCursor.current == .pointingHand { NSCursor.iBeam.set() }
+    }
+
+    override func viewWillMove(toWindow newWindow:NSWindow?) {
+        clearHover()
+        super.viewWillMove(toWindow:newWindow)
+    }
+
+    override func mouseExited(with event:NSEvent) {
+        clearHover()
+        super.mouseExited(with:event)
+    }
+
+    override func scrollWheel(with event:NSEvent) {
+        clearHover()
+        super.scrollWheel(with:event)
+    }
+
+    private func select(_ link:TerminalLink,at cell:TerminalViewportCell) -> Bool {
+        let rects = segments(link,row:cell.row)
+        guard !isMouseCaptured, let first = rects.first, let last = rects.last else { return false }
+        // Start at the far end so the first click doesn't turn the native
+        // selection drag into Ghostty's word selection.
+        var start = CGPoint(x:first.minX+1,y:first.midY)
+        var end = CGPoint(x:last.maxX-1,y:last.midY)
+        if cell.column-link.columns.lowerBound < link.columns.count/2 { swap(&start,&end) }
+        sendMousePos(x:start.x,y:start.y)
+        _ = sendMouseButton(state:GHOSTTY_MOUSE_PRESS,button:GHOSTTY_MOUSE_LEFT)
+        sendMousePos(x:end.x,y:end.y)
+        _ = sendMouseButton(state:GHOSTTY_MOUSE_RELEASE,button:GHOSTTY_MOUSE_LEFT)
+        return true
+    }
+
+    override func mouseDown(with event:NSEvent) {
+        clearHover()
+        pendingLink = nil
+        consumedClick = false
+        if let window, let cell = cell(at:event) {
+            let command = event.modifierFlags.contains(.command)
+            if !command, let hit = image(at:cell) {
+                let path = localTerminal ? viewportText?().flatMap { hit.originalPath(in:$0) } : nil
+                if ImagePreview.present(hit.png,originalPath:path,in:window) {
+                    consumedClick = true
+                    return
+                }
+            } else if command, event.clickCount == 1, let url = target(at:cell,event:event) {
+                pendingLink = (cell,url)
+                return
+            } else if !command, event.clickCount == 2, let link = link(at:cell), select(link,at:cell) {
+                consumedClick = true
+                return
+            }
+        }
+        super.mouseDown(with:event)
+    }
+
+    override func mouseDragged(with event:NSEvent) {
+        if pendingLink != nil { pendingLink = nil; consumedClick = true }
+        if !consumedClick { super.mouseDragged(with:event) }
+    }
+
+    override func mouseUp(with event:NSEvent) {
+        if consumedClick { consumedClick = false; return }
+        if let pendingLink {
+            self.pendingLink = nil
+            if let window, let cell = cell(at:event), cell == pendingLink.cell, target(at:cell,event:event) == pendingLink.url {
+                TerminalPreview.open(pendingLink.url,in:window)
+            }
+            return
+        }
+        super.mouseUp(with:event)
+    }
 
     override func paste(_ sender:Any?) {
         // A local CLI reads screenshots directly from the Mac pasteboard on Ctrl+V.
@@ -65,6 +283,7 @@ final class NativeTerminalView: AppTerminalView {
 
 struct GhosttyPane: NSViewRepresentable {
     let selection: Model.Selection
+    let projectPath: String?
     @Binding var failure: String?
     let active: Bool
     let visible: Bool
@@ -78,6 +297,7 @@ struct GhosttyPane: NSViewRepresentable {
         c.view = view
         view.delegate = c
         view.localTerminal = selection.host.isEmpty
+        view.viewportText = { [weak c] in c?.session.readViewportText() }
         // Install the Rex backend before attaching the controller. Never spawn a local PTY here.
         view.configuration = TerminalSurfaceOptions(backend:.inMemory(c.session),fontSize:Float(size),
                                                     resizeThrottleMilliseconds:16)
@@ -87,10 +307,12 @@ struct GhosttyPane: NSViewRepresentable {
     }
     func updateNSView(_ view:NativeTerminalView,context:Context) {
         let c = context.coordinator
+        view.projectPath = projectPath
         c.activate = activate
         let focusChanged = c.active != active
         c.active = active
         if c.visible != visible {
+            if !visible { view.clearHover() }
             c.visible = visible
             view.setSurfaceVisible(visible)
         }
@@ -105,7 +327,9 @@ struct GhosttyPane: NSViewRepresentable {
         coordinator.stop()
     }
 
-    @MainActor final class Coordinator: NSObject, TerminalSurfaceFocusDelegate, TerminalSurfaceClipboardConfirmationDelegate {
+    @MainActor final class Coordinator: NSObject, TerminalSurfaceFocusDelegate, TerminalSurfaceClipboardConfirmationDelegate, TerminalSurfaceScrollbarDelegate,
+        TerminalSurfacePwdDelegate, TerminalSurfaceOpenURLHandlingDelegate, TerminalSurfaceGridResizeDelegate,
+        TerminalSurfaceHoverLinkDelegate {
         let selected: Model.Selection
         let failure: Binding<String?>
         weak var view: NativeTerminalView?
@@ -129,6 +353,10 @@ struct GhosttyPane: NSViewRepresentable {
             DispatchQueue.main.async { [weak self] in self?.resize(Int(viewport.columns),Int(viewport.rows)) }
         },suppressesPixelOnlyResizes:true)
 
+        func terminalDidResize(_ size:TerminalGridMetrics) {
+            view?.viewport = size
+        }
+
         init(_ selected:Model.Selection,_ failure:Binding<String?>,_ size:Int,_ activate:@escaping ()->Void) {
             self.activate = activate
             self.size = size
@@ -137,6 +365,27 @@ struct GhosttyPane: NSViewRepresentable {
             super.init()
             NotificationCenter.default.addObserver(self,selector:#selector(refocus(_:)),name:.focusRexTerminal,object:nil)
             NotificationCenter.default.addObserver(self,selector:#selector(stop),name:NSApplication.willTerminateNotification,object:nil)
+        }
+
+        func terminalDidChangeWorkingDirectory(_ path:String) {
+            view?.workingDirectory = path.hasPrefix("/") ? path : nil
+        }
+
+        func terminalDidUpdateHoverLink(_ url:String?) {
+            view?.hoveredURL = url
+        }
+
+        func terminalShouldHandleOpenURL(_ url:String,kind:TerminalOpenURLKind) -> Bool {
+            if let view, let window = view.window,
+               let target = TerminalLink.target(url,local:view.localTerminal,directory:nil) {
+                DispatchQueue.main.async { TerminalPreview.open(target,in:window) }
+            }
+            return true
+        }
+
+        func terminalDidUpdateScrollbar(_ scrollbar:TerminalScrollbar) {
+            view?.clearHover()
+            view?.atBottom = scrollbar.total <= scrollbar.len || scrollbar.offset >= scrollbar.total - scrollbar.len
         }
 
         func terminalDidChangeFocus(_ focused:Bool) {
@@ -167,6 +416,7 @@ struct GhosttyPane: NSViewRepresentable {
         }
         private func resize(_ columns:Int,_ lines:Int) {
             guard !stopped, columns > 1, lines > 1, columns != cols || lines != rows else { return }
+            view?.images = []
             cols = columns
             rows = lines
             if !starting {
@@ -232,11 +482,15 @@ struct GhosttyPane: NSViewRepresentable {
                 defer { DispatchQueue.main.async { [weak self] in self?.failed(L("终端连接已断开")) } }
                 // The initial VT frame is replay only. Don't answer old terminal queries.
                 guard let snapshot = try? TerminalReplay.read(from:reader) else { return }
+                var images = TerminalImages()
                 terminal.receiveReplay(snapshot)
                 while true {
                     let bytes = reader.availableData
                     if bytes.isEmpty { break }
                     terminal.receive(bytes)
+                    if let current = images.consume(bytes) {
+                        DispatchQueue.main.async { [weak self] in self?.view?.images = current }
+                    }
                     if terminal.pendingOutputByteCount > 2 * 1024 * 1024 {
                         guard terminal.waitForPendingOutput() else { return }
                     }

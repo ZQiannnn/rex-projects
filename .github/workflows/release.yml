@@ -1,13 +1,44 @@
 name: Release
 on:
   push:
-    tags: ['v*']
+    # Retry with vX.Y.Z-build.2, etc. Only publish creates vX.Y.Z.
+    tags: ['v*-build.*']
+
+concurrency:
+  group: rex-release
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.check.outputs.version }}
+      previous: ${{ steps.check.outputs.previous }}
+    steps:
+      - id: check
+        name: Check the next version against the latest published release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+)-build\.[1-9][0-9]*$ ]] || exit 1
+          version=${BASH_REMATCH[1]}
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          [[ "$previous" =~ ^v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || exit 1
+          major=${BASH_REMATCH[1]} minor=${BASH_REMATCH[2]} patch=${BASH_REMATCH[3]}
+          case "$version" in
+            "$major.$minor.$((patch+1))"|"$major.$((minor+1)).0"|"$((major+1)).0.0") ;;
+            *) echo "::error::Cannot release $version after $previous. Retry the same version with a new build number."; exit 1 ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "previous=$previous" >> "$GITHUB_OUTPUT"
+
   build:
+    needs: version
     name: Release DMG (${{ matrix.arch }})
     strategy:
       fail-fast: false
@@ -22,6 +53,7 @@ jobs:
     timeout-minutes: 45
     env:
       ARCH: ${{ matrix.arch }}
+      REX_VERSION: ${{ needs.version.outputs.version }}
       REX_EMBED_SERVER: '0'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -30,8 +62,6 @@ jobs:
       - name: Check version and native toolchain
         shell: bash
         run: |
-          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          echo "REX_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
           test "$(uname -m)" = "$ARCH"
           swift --version
           rustc --version
@@ -69,7 +99,7 @@ jobs:
           compression-level: 0
 
   publish:
-    needs: build
+    needs: [version, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -81,12 +111,22 @@ jobs:
           path: dist
       - name: Publish both verified images together
         working-directory: dist
+        shell: bash
         env:
+          REX_VERSION: ${{ needs.version.outputs.version }}
+          PREVIOUS: ${{ needs.version.outputs.previous }}
           GH_TOKEN: ${{ github.token }}
         run: |
-          prefix="Rex-Projects-${GITHUB_REF_NAME#v}"
+          prefix="Rex-Projects-$REX_VERSION"
           sha256sum "$prefix-arm64.dmg" "$prefix-x86_64.dmg" > SHA256SUMS
-          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-            --verify-tag --generate-notes --title "Rex Projects ${GITHUB_REF_NAME#v}" \
+          tag="v$REX_VERSION"
+          # Never publish artifacts against another commit after a partial upload.
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$tag" <<< "$refs"; then
+            tagged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$tag" --jq .sha)
+            [[ "$tagged" == "$GITHUB_SHA" ]] || { echo "::error::$tag belongs to another commit"; exit 1; }
+          fi
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --generate-notes --notes-start-tag "$PREVIOUS" --title "Rex Projects $REX_VERSION" \
             --notes "macOS 15+. Both builds use the Rex Projects Release self-signed certificate and have no Apple notarization. Check SHA256SUMS before installation." \
             "$prefix-arm64.dmg" "$prefix-x86_64.dmg" SHA256SUMS

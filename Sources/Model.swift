@@ -4,7 +4,17 @@ import AppKit
 @MainActor
 final class Model: ObservableObject {
     @Published var catalog = Catalog()
-    @Published var snapshots: [String:Snapshot] = [:]
+    @Published var snapshots: [String:Snapshot] = [:] {
+        didSet {
+            for host in Set(oldValue.keys).union(snapshots.keys) where oldValue[host] != snapshots[host] {
+                let projects = host.isEmpty ? catalog.projects : remotes[host]?.projects ?? []
+                notifications.update(host:host,snapshot:snapshots[host],projects:projects)
+            }
+        }
+    }
+    private let notifications = AgentNotifications()
+    private var pendingNotification: (host:String,id:String)?
+    private var agentStreams = [String:Task<Void,Never>]()
     @Published var remotes: [String:Catalog] = [:]
     @Published var hosts: [String] = []
     @Published var errors: [String:String] = [:]
@@ -60,6 +70,7 @@ final class Model: ObservableObject {
     private let focusQueue = DispatchQueue(label:"rex.window.focus",qos:.userInitiated)
     @Published var zoomedBlock: String?
     @Published var searchRequest = 0
+    @Published var sidebarSearchRequest = 0
     @Published private(set) var history: [SavedSession] = []
     private var indexing: Task<Void,Never>?
 
@@ -80,9 +91,10 @@ final class Model: ObservableObject {
         do {
             if FileManager.default.fileExists(atPath: Catalog.file.path) {
                 catalog = try Catalog.load(Catalog.file)
-            } else {
-                try catalog.save()
             }
+            let previous = catalog
+            catalog.pinHome()
+            if catalog != previous { try catalog.save() }
             writable = true
         } catch { notice = L("读取失败，已停止写入。%@", error.localizedDescription) }
     }
@@ -111,6 +123,19 @@ final class Model: ObservableObject {
             if catalog == before { update(scanned) } else { scan() }
         }
     }
+    // The workspace can be closed while the menu bar app and agents stay alive.
+    func monitorAgents() {
+        for host in agentStreams.keys where !allHosts.contains(host) {
+            agentStreams.removeValue(forKey:host)?.cancel()
+            if pendingNotification?.host == host { pendingNotification = nil }
+        }
+        for host in allHosts where agentStreams[host] == nil {
+            agentStreams[host] = Task { [weak self] in
+                await Rex(host).watchAgents { [weak self] in await self?.agentChanged(host) }
+            }
+        }
+    }
+
     // A burst often contains both a new foreground process and its OSC report.
     // Coalesce from the first event so continuous updates cannot starve the UI.
     func agentChanged(_ host:String) {
@@ -148,6 +173,12 @@ final class Model: ObservableObject {
                 let snapshot = try await Task.detached(priority:.utility) { try rex.snapshot() }.value
                 guard allHosts.contains(host), version == refreshVersion[host,default:0] else { return }
                 if snapshots[host] != snapshot { snapshots[host] = snapshot }
+                if let pending = pendingNotification, pending.host == host, !busy, snapshot.incomplete != true {
+                    pendingNotification = nil
+                    if let entry = agentList.entries.first(where:{
+                        $0.host == host && $0.group == .blocked && $0.notificationID(snapshot.instance) == pending.id
+                    }) { openAgent(entry) }
+                }
                 // A command may exit independently of the close button. Never reconnect
                 // to a removed window, or keep a removed split as the selected pane.
                 if !busy, snapshot.endpoint != nil, snapshot.incomplete != true {
@@ -173,6 +204,7 @@ final class Model: ObservableObject {
             } catch {
                 guard allHosts.contains(host), version == refreshVersion[host,default:0] else { return }
                 snapshots[host] = nil
+                if pendingNotification?.host == host { pendingNotification = nil }
                 errors[host] = error.localizedDescription
             }
         }
@@ -221,6 +253,7 @@ final class Model: ObservableObject {
             remotes[host] = nil
         }
         UserDefaults.standard.set(Array(connected), forKey: "connected")
+        monitorAgents()
         refresh(full: true)
     }
     func fold(_ key: String) {
@@ -228,7 +261,28 @@ final class Model: ObservableObject {
         UserDefaults.standard.set(Array(collapsed), forKey: "collapsed")
     }
 
-    private func display(_ selection:Selection, stamp:String) {
+    func openAgentNotification(host:String,id:String) {
+        // Validate against a fresh snapshot, including on cold launch.
+        guard allHosts.contains(host) else { return }
+        pendingNotification = (host,id)
+        refreshHost(host,full:false)
+    }
+
+    func openAgent(_ entry:AgentEntry) {
+        guard !busy, let target = agentTarget(entry) else { return }
+        display(target,stamp:entry.tab.stamp,focusBlock:true)
+    }
+
+    func agentTarget(_ entry:AgentEntry) -> Selection? {
+        guard let snapshot = snapshots[entry.host], let socket = snapshot.endpoint,
+              socket.hasPrefix("/"), !socket.contains(":"),
+              let session = snapshot.sessions?.first(where: { $0.id == entry.session.id }),
+              let tab = session.tabs?.first(where: { $0.id == entry.tab.id }),
+              tab.liveAgents?[entry.block] == entry.agent else { return nil }
+        return Selection(host:entry.host,session:session.id,tab:tab.id,block:entry.block,socket:socket)
+    }
+
+    private func display(_ selection:Selection, stamp:String,focusBlock:Bool = false) {
         zoomedBlock = nil
         selected = selection
         if selection.host.isEmpty, let p = currentProject, recent.first != p.path {
@@ -236,6 +290,11 @@ final class Model: ObservableObject {
             UserDefaults.standard.set(recent,forKey:"recentProjects")
         }
         lastTab[selection.host + "|" + selection.session] = selection.tab
+        if let report = currentSession?.tabs?.first(where: { $0.id == selection.tab })?.reports?[selection.block],
+           report.state == "done", read[selection.block] != report.stamp {
+            read[selection.block] = report.stamp
+            UserDefaults.standard.set(read,forKey:"read")
+        }
         if read[selection.tab] != stamp {
             read[selection.tab] = stamp
             UserDefaults.standard.set(read,forKey:"read")
@@ -243,9 +302,14 @@ final class Model: ObservableObject {
         focusTask?.cancel()
         focusTask = Task { [weak self] in
             try? await Task.sleep(for:.milliseconds(70))
-            guard !Task.isCancelled, let self, self.selected?.tab == selection.tab else { return }
+            guard !Task.isCancelled, let self, self.selected?.tab == selection.tab, self.selected?.host == selection.host else { return }
+            let focusPane = focusBlock && self.selected == selection
             self.focusQueue.async {
-                do { try Rex(selection.host).focus(.init(session:selection.session,window:selection.tab)) }
+                do {
+                    let rex = Rex(selection.host)
+                    try rex.focus(.init(session:selection.session,window:selection.tab))
+                    if focusPane { try rex.run(["focus","-s",selection.session,selection.block]) }
+                }
                 catch {
                     Task { @MainActor in
                         if self.selected?.tab == selection.tab { self.refresh(full:false) }
@@ -336,6 +400,14 @@ final class Model: ObservableObject {
         }
     }
 
+    func closeFromSidebar(_ host:String,session:Session,tab:Tab) {
+        guard let snapshot = snapshots[host], let socket = snapshot.endpoint,
+              let latest = snapshot.sessions?.first(where:{ $0.id == session.id }),
+              let target = latest.tabs?.first(where:{ $0.id == tab.id }), let block = target.block else { return }
+        let selection = Selection(host:host,session:latest.id,tab:target.id,block:block,socket:socket)
+        closeTab(selection,latest,target)
+    }
+
     func closeTab(_ current: Selection, _ session: Session, _ tab: Tab, block:String? = nil) {
         guard !busy else { return }
         // The data stream ends before the close RPC returns. Keep the last frame
@@ -373,7 +445,7 @@ final class Model: ObservableObject {
                 } else {
                     snapshots[current.host]?.removeTab(tab.id,session:session.id)
                     retained.removeAll { $0.host == current.host && $0.tab == tab.id }
-                    if selected?.tab == tab.id {
+                    if selected?.host == current.host && selected?.tab == tab.id {
                         let tabs = session.tabs ?? []
                         let index = tabs.firstIndex(where:{ $0.id == tab.id }) ?? 0
                         let rest = tabs.filter { $0.id != tab.id }

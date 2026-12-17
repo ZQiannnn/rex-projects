@@ -41,6 +41,36 @@ private struct ExitController: Identifiable {
         removable = row["removable"] as? Bool == true
         detail = [row["group"] as? String, row["port"] as? String].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator:" · ")
     }
+
+    @MainActor static func localCandidates(_ detected:[Self], saved:[Self]) -> [Self] {
+        var rows = detected.filter { row in !saved.contains { $0.address == row.address } }
+        let known: Set<String> = ["clash verge","clash verge rev","clash party","mihomo party","clashx",
+            "clashx pro","clashx.meta","flclash","flclash rs","sparkle","mihomo","myclash",
+            "clash for windows","clearpath","lumaroute"]
+        let workspace = NSWorkspace.shared
+        var names = workspace.runningApplications.compactMap { app -> String? in
+            guard app.activationPolicy != .prohibited, let title = app.localizedName,
+                  known.contains(title.lowercased()) else { return nil }
+            return title
+        }
+        // RS can have an empty controller address. Offer manual setup even
+        // when it is closed, without starting it or guessing a port.
+        if let url = workspace.urlForApplication(withBundleIdentifier:"com.follow.clash.rs"),
+           FileManager.default.fileExists(atPath:url.path) {
+            names.append("FlClash RS")
+        }
+        for title in names {
+            let listed = (saved + detected + rows).contains { item in
+                if title.lowercased().hasPrefix("flclash") {
+                    return item.name.caseInsensitiveCompare(title) == .orderedSame
+                }
+                return item.name.localizedCaseInsensitiveContains(title)
+            }
+            if listed { continue }
+            rows.append(Self(["id":"app-" + title, "name":title]))
+        }
+        return rows
+    }
 }
 
 private struct ControllerManager: View {
@@ -191,14 +221,8 @@ private struct ControllerManager: View {
         request(["action":"list"]) { result in
             saved = (result["items"] as? [[String:Any]] ?? []).map(ExitController.init)
             current = result["current"] as? String ?? ""
-            found = (result["detected"] as? [[String:Any]] ?? []).map(ExitController.init)
-                .filter { row in !saved.contains { $0.address == row.address } }
-            let known = ["clash verge","clash verge rev","clash party","mihomo party","clashx","clashx pro","clashx.meta","flclash","sparkle","mihomo","myclash","clash for windows","clearpath","lumaroute"]
-            for app in NSWorkspace.shared.runningApplications where app.activationPolicy != .prohibited {
-                guard let title = app.localizedName, known.contains(title.lowercased()),
-                      !(saved + found).contains(where: { $0.name.localizedCaseInsensitiveContains(title) }) else { continue }
-                found.append(ExitController(["id":"app-" + title, "name":title]))
-            }
+            let detected = (result["detected"] as? [[String:Any]] ?? []).map(ExitController.init)
+            found = ExitController.localCandidates(detected, saved:saved)
             message = info
             if let select, let row = saved.first(where: { $0.id == select }) { confirm(row) }
         }

@@ -38,11 +38,18 @@ final class RoutePanelState: ObservableObject {
         var state = L("检查中")
         var chain = [String]()
         var alarm = false
+        var protectNew: Bool?
+        var tint: Color { alarm ? .orange : protectNew == true ? Ink.mint : .secondary }
     }
     @Published var exit = Exit()
+    @Published var changingProtection = false
+    var protection: Binding<Bool> {
+        Binding(get: { self.exit.protectNew == true },
+                set: { self.owner?.setProtection($0) })
+    }
     @Published var controllers: [ControllerChoice] = []
-    func setExit(name:String,state:String,chain:[String],alarm:Bool) {
-        let next = Exit(name:name,state:state,chain:chain,alarm:alarm)
+    func setExit(name:String,state:String,chain:[String],alarm:Bool,protectNew:Bool?) {
+        let next = Exit(name:name,state:state,chain:chain,alarm:alarm,protectNew:protectNew)
         if next != exit { exit = next }
     }
     func change(_ agent:String,_ value:String,provider:Bool = false) {
@@ -87,27 +94,18 @@ struct RoutePanel: View {
                     }.menuStyle(.button).buttonStyle(.plain).help(state.piName)
                 } else { Text(L("等待路由状态")).foregroundStyle(.secondary) }
                 Spacer(minLength:0)
-                Menu {
-                    Text(L("本机 · ") + state.exit.state)
-                    if !state.exit.chain.isEmpty { Text(state.exit.chain.joined(separator:" → ")) }
-                    Divider()
-                    ForEach(state.controllers.filter { !$0.active }) { choice in
-                        Button(L("切换到 ") + choice.name + "…") { state.owner?.presentController(choice.id) }
+                HStack(spacing:8) {
+                    Toggle(isOn:state.protection) {
+                        HStack(spacing:5) {
+                            Image(systemName:state.exit.alarm ? "exclamationmark.triangle.fill" : "shield")
+                                .foregroundStyle(state.exit.tint)
+                            Text(L("出口保护")).fontWeight(.medium)
+                        }.font(.system(size:12))
                     }
-                    Button(L("管理 Clash 控制器…")) { state.owner?.openControllers() }
-                } label: {
-                    HStack(spacing:6) {
-                        Image(systemName:state.exit.alarm ? "exclamationmark.triangle.fill" : "shield")
-                            .foregroundStyle(state.exit.alarm ? Color.orange : Ink.mint)
-                        Text(state.exit.name.isEmpty ? L("出口保护") : state.exit.name).lineLimit(1).truncationMode(.tail)
-                        if area.size.width > 1140 || state.exit.alarm {
-                            Text(state.exit.state).foregroundStyle(state.exit.alarm ? Color.orange : Color.secondary)
-                        }
-                        if !compact, !state.exit.alarm, let node = state.exit.chain.last {
-                            Text(node).truncationMode(.middle).foregroundStyle(.secondary)
-                        }
-                    }
-                }.menuStyle(.button).buttonStyle(.plain).help(L("本机 · ") + state.exit.state + " " + state.exit.chain.joined(separator:" → "))
+                    .toggleStyle(.switch).controlSize(.mini).tint(Ink.mint).fixedSize()
+                    .disabled(state.changingProtection || state.exit.protectNew == nil)
+                    exitMenu(compact:compact,wide:area.size.width > 1140)
+                }
                 Button { state.owner?.openSettings() } label: { Image(systemName:"slider.horizontal.3") }
                     .buttonStyle(.plain).help(L("设置…   ⌘,"))
                 UpdateButton(updates:state.updates) { state.owner?.canRestartForUpdate() == true }
@@ -115,6 +113,33 @@ struct RoutePanel: View {
             }.font(.system(size:12)).lineLimit(1).padding(.leading,14).padding(.trailing,9)
                 .frame(maxWidth:.infinity,maxHeight:.infinity)
         }.frame(height:31).background(Ink.chrome)
+    }
+
+    private func exitMenu(compact:Bool,wide:Bool) -> some View {
+        Menu {
+            if !state.exit.name.isEmpty { Text(state.exit.name) }
+            Text(L("本机 · ") + state.exit.state)
+            if !state.exit.chain.isEmpty { Text(state.exit.chain.joined(separator:" → ")) }
+            Divider()
+            ForEach(state.controllers.filter { !$0.active }) { choice in
+                Button(L("切换到 ") + choice.name + "…") { state.owner?.presentController(choice.id) }
+            }
+            Button(L("管理 Clash 控制器…")) { state.owner?.openControllers() }
+        } label: {
+            HStack(spacing:6) {
+                if !state.exit.name.isEmpty && !compact {
+                    Text(state.exit.name).truncationMode(.tail)
+                }
+                if wide || state.exit.alarm || state.exit.name.isEmpty {
+                    Text(state.exit.state).foregroundStyle(state.exit.alarm ? Color.orange : Color.secondary)
+                        .layoutPriority(1)
+                }
+                if !compact, !state.exit.alarm, let node = state.exit.chain.last {
+                    Text(node).truncationMode(.middle).foregroundStyle(.secondary)
+                }
+                Image(systemName:"chevron.down").foregroundStyle(.secondary).font(.caption2).fixedSize()
+            }.contentShape(Rectangle())
+        }.menuStyle(.button).buttonStyle(.plain).accessibilityLabel(L("出口保护…")).help(L("本机 · ") + state.exit.state + " " + state.exit.chain.joined(separator:" → "))
     }
 
     @ViewBuilder func row(_ agent:String,_ title:String,_ info:[String:Any],wide:Bool) -> some View {

@@ -100,7 +100,10 @@ private struct TerminalPane: View {
                         ScrollView(.horizontal,showsIndicators:false) {
                             HStack(spacing:0) {
                                 ForEach(session.tabs ?? []) { t in
-                                    TabButton(title:t.displayTitle,active:current.tab == t.id) {
+                                    let active = current.tab == t.id
+                                    let block = active ? current.block : t.block
+                                    let loading = t.foregroundAgent(in:block) == "Claude" && t.agentWorking(in:block)
+                                    TabButton(title:t.displayTitle,active:active,loading:loading) {
                                         m.open(current.host,session:session,tab:t)
                                     } close: { m.closeTab(current,session,t) }
                                     .help(t.displayTitle).id(t.id)
@@ -122,7 +125,7 @@ private struct TerminalPane: View {
                     Spacer()
                 }
                 Button { m.selected = nil } label: { Image(systemName:"square.grid.2x2") }
-                    .help(L("工作区首页，保留会话")).buttonStyle(.plain).foregroundStyle(.secondary).padding(.horizontal,14)
+                    .help(L("工作区首页，保留会话") + "   ⇧⌘H").buttonStyle(.plain).foregroundStyle(.secondary).padding(.horizontal,14)
                     .frame(height:33).background(HeaderControlArea())
             }.frame(height:33).background(Ink.chrome)
                 .contentShape(Rectangle()).pointerStyle(.link)
@@ -159,6 +162,7 @@ private struct TerminalPane: View {
 private struct TabButton: View {
     let title:String
     let active:Bool
+    let loading:Bool
     let select:()->Void
     let close:()->Void
     @State private var hover = false
@@ -168,7 +172,10 @@ private struct TabButton: View {
             Button(action:select) {
                 HStack(spacing:8) {
                     Image(systemName:"terminal").foregroundStyle(active ? Ink.mint : .secondary)
-                    Text(title).font(.system(size:11.5)).lineLimit(1)
+                    Group {
+                        if loading { AgentTitle(title:title,loading:true) }
+                        else { Text(title) }
+                    }.font(.system(size:11.5)).lineLimit(1)
                     Spacer(minLength:0)
                 }.padding(.leading,13).frame(maxWidth:.infinity,maxHeight:.infinity)
                     .contentShape(Rectangle())

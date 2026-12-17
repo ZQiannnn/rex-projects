@@ -25,6 +25,7 @@ CLIENTS = {
     "ClashX / Clash": [".config/clash/config.yaml", ".config/clash/config.yml"],
     "Mihomo": [".config/mihomo/config.yaml", ".config/mihomo/config.yml", ".config/mihomo/config.json"],
     "FlClash": [SUPPORT + "FlClash/config.yaml", SUPPORT + "FlClash/config.json"],
+    "FlClash RS": [SUPPORT + "com.follow.clash.rs/config.yaml"],
     "Sparkle": [SUPPORT + "sparkle/work/config.yaml"],
     "MyClash": [SUPPORT + "MyClash/runtime/config.yaml"],
 }

@@ -35,6 +35,7 @@ func backendRequest(_ args: [String], payload: [String: Any]? = nil) -> [String:
     private var snapshot: [String: Any] = [:]
     private var checkTimer: Timer?
     private var probing = false
+    private var probeAgain = false
     private var lastAlarm: String?
     private var guardEntry: NSMenuItem?
     private var topRows: [NSMenuItem] = []
@@ -84,7 +85,6 @@ func backendRequest(_ args: [String], payload: [String: Any]? = nil) -> [String:
            let icon = NSImage(contentsOf:url) {
             NSApp.applicationIconImage = icon
         }
-        UNUserNotificationCenter.current().delegate = self
         installMainMenu()
         item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         item.button?.image = Brand.menuIcon
@@ -99,10 +99,13 @@ func backendRequest(_ args: [String], payload: [String: Any]? = nil) -> [String:
         let firstRun = workspace && !FileManager.default.fileExists(atPath:Catalog.file.path)
         if workspace {
             projects.show()
+            projects.model.monitorAgents()
         } else {
-            Task.detached(priority:.utility) {
-                do { try LoginItem.startServer() }
+            Task {
+                do { try await Task.detached(priority:.utility) { try LoginItem.startServer() }.value }
                 catch { NSLog("Rex Server: %@",error.localizedDescription) }
+                projects.model.monitorAgents()
+                projects.model.refresh(full:false)
             }
         }
         rebuild()
@@ -286,14 +289,35 @@ func backendRequest(_ args: [String], payload: [String: Any]? = nil) -> [String:
         item.button?.toolTip = tips.isEmpty ? L("AI 路由") : tips
     }
 
+    func applicationWillFinishLaunching(_ notification:Notification) {
+        UNUserNotificationCenter.current().delegate = self
+    }
+
+    nonisolated func userNotificationCenter(_ center:UNUserNotificationCenter, didReceive response:UNNotificationResponse,
+                                            withCompletionHandler completionHandler:@escaping () -> Void) {
+        let request = response.notification.request
+        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
+              request.identifier.hasPrefix(AgentNotifications.prefix),
+              let host = request.content.userInfo["host"] as? String else { completionHandler(); return }
+        let id = request.identifier
+        Task { @MainActor in
+            projects.show()
+            projects.model.openAgentNotification(host:host,id:id)
+            completionHandler()
+        }
+    }
+
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
+        if notification.request.identifier.hasPrefix(AgentNotifications.prefix) { completionHandler([]); return }
         if #available(macOS 11.0, *) { completionHandler([.banner, .sound]) }
         else { completionHandler([.alert, .sound]) }
     }
 
     private func tickEgress() {
-        guard !probing else { return }
+        guard !projects.routes.changingProtection else { return }
+        guard !probing else { probeAgain = true; return }
         probing = true
+        probeAgain = false
         let started = ProcessInfo.processInfo.systemUptime
         checkTimer?.invalidate()
         let legacy = !NSRunningApplication.runningApplications(withBundleIdentifier:"local.zqian.ai-route").isEmpty
@@ -301,9 +325,14 @@ func backendRequest(_ args: [String], payload: [String: Any]? = nil) -> [String:
             let result = self.run(["egress", legacy ? "status" : "tick"])
             DispatchQueue.main.async {
                 self.probing = false
+                if self.probeAgain || self.projects.routes.changingProtection {
+                    self.tickEgress()
+                    return
+                }
                 let old = self.egressConfig
                 self.egressConfig = result ?? ["error": L("无法读取保镖状态")]
                 if old["controllers"] as? [[String:String]] != self.egressConfig["controllers"] as? [[String:String]] ||
+                    old["protectNew"] as? Bool != self.egressConfig["protectNew"] as? Bool ||
                     old["controllerID"] as? String != self.egressConfig["controllerID"] as? String ||
                     old["backend"] as? String != self.egressConfig["backend"] as? String ||
                     old["chain"] as? [String] != self.egressConfig["chain"] as? [String] {
@@ -337,8 +366,12 @@ func backendRequest(_ args: [String], payload: [String: Any]? = nil) -> [String:
         let pids = egressConfig["pids"] as? [Int] ?? []
         pidRow?.title = L("受保护 PID：") + (pids.isEmpty ? L("无") : pids.map(String.init).joined(separator: L("、")))
         let client = egressConfig["client"] as? [String: Any] ?? [:]
-        let linked = !trusted.isEmpty
+        let protectNew = egressConfig["protectNew"] as? Bool
+        let linked = !trusted.isEmpty && (protectNew == true || count > 0)
         var state = linked ? (count > 0 ? L("保护中 · ") + localizedCount(count, "%d 个会话", singular: "1 session") : L("守护待命")) : L("未启用")
+        if protectNew == false && count > 0 {
+            state = L("仍在保护 %d 个会话",count)
+        }
         var alarm: String?
         if linked, let error = client["error"] as? String { alarm = routeMessage(error) }
         let paused = (egressConfig["paused"] as? [Int] ?? []).count
@@ -347,7 +380,8 @@ func backendRequest(_ args: [String], payload: [String: Any]? = nil) -> [String:
         if let alarm = alarm { state = alarm + " · " + localizedCount(count, "%d 个会话", singular: "1 session") }
         let options = controllerChoices
         if projects.routes.controllers != options { projects.routes.controllers = options }
-        projects.routes.setExit(name:linked ? egressName : "", state:state, chain:client["chain"] as? [String] ?? [], alarm:alarm != nil)
+        projects.routes.setExit(name:trusted.isEmpty ? "" : egressName, state:state,
+                                chain:client["chain"] as? [String] ?? [], alarm:alarm != nil,protectNew:protectNew)
         guardEntry?.title = L("出口保护 · ") + (linked ? egressName + " · " : "") + state
         updateStatusAlert()
         let formatter = DateFormatter()
@@ -413,6 +447,11 @@ func backendRequest(_ args: [String], payload: [String: Any]? = nil) -> [String:
         let entry = NSMenuItem(title: L("出口保护"), action: nil, keyEquivalent: "")
         let choices = NSMenu()
         guardEntry = entry
+        if let enabled = egressConfig["protectNew"] as? Bool {
+            let toggle = choices.addItem(withTitle:L("启用出口保护"),action:#selector(toggleProtection(_:)),keyEquivalent:"")
+            toggle.target = self
+            toggle.state = enabled ? .on : .off
+        }
         if linked {
             let scope = egressConfig["backend"] as? String == "lumaroute" ? L("Claude 原生会话") : "Claude / Codex / Pi"
             choices.addItem(withTitle: L("适用范围  ") + scope, action: nil, keyEquivalent: "")
@@ -430,11 +469,6 @@ func backendRequest(_ args: [String], payload: [String: Any]? = nil) -> [String:
             item.representedObject = option.id
         }
         choices.addItem(withTitle:L("管理 Clash 控制器…"), action:#selector(openControllers), keyEquivalent:"").target = self
-        if linked {
-            let disable = choices.addItem(withTitle: L("关闭保护"), action: #selector(egressOption(_:)), keyEquivalent: "")
-            disable.target = self
-            disable.representedObject = ["disable"]
-        }
         entry.submenu = choices
         menu.addItem(entry)
         topRows = (0..<3).map { _ in
@@ -454,19 +488,31 @@ func backendRequest(_ args: [String], payload: [String: Any]? = nil) -> [String:
         alert.runModal()
     }
 
-    private func saveEgress(_ args: [String]) {
-        let result = run(["egress"] + args)
-        guard let cfg = result, cfg["chain"] is [String] else {
-            egressMessage(L("设置未保存"), (result?["error"] as? String).map(routeMessage) ?? L("请检查客户端状态。"))
-            return
-        }
-        egressConfig = cfg
-        rebuild()
-        tickEgress()
+    @objc private func toggleProtection(_ sender:NSMenuItem) {
+        setProtection(sender.state != .on)
     }
 
-    @objc private func egressOption(_ sender: NSMenuItem) {
-        if let args = sender.representedObject as? [String] { saveEgress(args) }
+    func setProtection(_ enabled:Bool) {
+        let routes = projects.routes
+        guard !routes.changingProtection, let current = routes.exit.protectNew, current != enabled else { return }
+        guard let chain = egressConfig["chain"] as? [String], !chain.isEmpty else {
+            presentController(nil)
+            return
+        }
+        routes.changingProtection = true
+        Task {
+            let result = await Task.detached(priority:.userInitiated) {
+                backendRequest(["egress","protect-new",enabled ? "on" : "off"])
+            }.value
+            routes.changingProtection = false
+            if result?["protectNew"] as? Bool == enabled {
+                egressConfig["protectNew"] = enabled
+                rebuild()
+            } else {
+                egressMessage(L("设置未保存"), (result?["error"] as? String).map(routeMessage) ?? L("请检查客户端状态。"))
+            }
+            tickEgress()
+        }
     }
 
     @objc private func chooseController(_ sender:NSMenuItem) {

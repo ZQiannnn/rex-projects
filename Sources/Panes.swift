@@ -97,7 +97,7 @@ struct PaneGrid: View {
                     let selected = tile.id == current.block
                     let zoom = m.zoomedBlock == current.block
                     let r = zoom && selected ? [0.0,0,1,1] : tile.rect
-                    ShellPane(selection:current.withBlock(tile.id),active:visible && selected,visible:visible && (!zoom || selected),
+                    ShellPane(selection:current.withBlock(tile.id),projectPath:m.currentProject?.path,active:visible && selected,visible:visible && (!zoom || selected),
                               closing:m.closing?.includes(host:current.host,tab:current.tab,block:tile.id) == true,
                               disconnected:{ m.agentChanged(current.host) }) {
                         m.focusPane(tile.id)
@@ -118,6 +118,7 @@ struct PaneGrid: View {
 
 private struct ShellPane: View {
     let selection: Model.Selection
+    let projectPath:String?
     let active: Bool
     let visible: Bool
     let closing: Bool
@@ -128,7 +129,7 @@ private struct ShellPane: View {
     @State private var retry = 0
     var body: some View {
         ZStack {
-            GhosttyPane(selection:selection,failure:$failure,active:active && failure == nil,visible:visible,size:size,activate:activate)
+            GhosttyPane(selection:selection,projectPath:projectPath,failure:$failure,active:active && failure == nil,visible:visible,size:size,activate:activate)
                 .id(retry)
                 .allowsHitTesting(failure == nil)
                 .onChange(of:failure) { _,message in

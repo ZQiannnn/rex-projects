@@ -3,10 +3,11 @@ import SwiftUI
 struct ProjectMark: View {
     let name: String
     let tint: Color
+    let isHome: Bool
     var size: CGFloat = 19
     var body: some View {
         Group {
-            if name.lowercased() == "home" { Image(systemName:"house.fill") }
+            if isHome { Image(systemName:"house.fill") }
             else { Text(String(name.prefix(1)).uppercased()) }
         }.font(.system(size:size*0.53,weight:.medium,design:.rounded))
             .foregroundStyle(tint)
@@ -38,7 +39,7 @@ private struct StartRow: View {
         HStack(spacing:9) {
             Button { open(nil) } label: {
                 HStack(spacing:12) {
-                    ProjectMark(name:project.name,tint:tint,size:28)
+                    ProjectMark(name:project.name,tint:tint,isHome:project.usesHomeIcon(local:local),size:28)
                     VStack(alignment:.leading,spacing:3) {
                         Text(project.name).font(.system(size:13,weight:.regular))
                         Text((project.path as NSString).abbreviatingWithTildeInPath)

@@ -112,8 +112,26 @@ struct Tab: Identifiable, Decodable, Equatable {
     let stamp: String
     let block: String?
     let tiles: [Tile]?
-    let agent, task: String?
+    let agent: String?
+    var task: String?
     var terminalTitle: String?
+    var liveAgents: [String:String]?
+    struct Report: Decodable, Equatable {
+        let state, stamp: String
+        let task: String?
+    }
+    var reports: [String:Report]?
+
+    // A tab title or status can outlive a process or belong to a different split.
+    func foregroundAgent(in selectedBlock: String? = nil) -> String? {
+        guard let id = selectedBlock ?? block else { return nil }
+        return liveAgents?[id]
+    }
+
+    func agentWorking(in selectedBlock:String? = nil) -> Bool {
+        guard let id = selectedBlock ?? block, let agent = liveAgents?[id] else { return false }
+        return (agent == "Claude" || agent == "Codex") && reports?[id]?.state == "working"
+    }
 
     var reportedTopic: String? {
         guard let agent else { return nil }
@@ -286,14 +304,24 @@ struct Rex {
               t.agent=t.agent or agent(fg.name) or agent(fg.path)
               local status=rex.call("com.superlogical.terminal.program_status",{session_id=s.session_id,block_id=b.block_id})
               live[b.block_id]=foregroundAgent(proc,status)
+              local current=live[b.block_id]
+              local report=nil
               for _,r in ipairs(status and status.records or {}) do
                 local who=agent(r.effective_app) or agent(r.app) or agent((r.owner or {}).name)
                 if who then t.agent=who end
+                if current and who==current and (not r.owner or not r.owner.pid or r.owner.pid==fg.pid)
+                   and (not report or (r.updated_at or "")>report.stamp) then
+                  report={state=r.state or "idle",stamp=r.updated_at or "",task=r.title or r.msg}
+                end
                 if (rank[r.state] or 0)>rank[t.state] or (r.state==t.state and (r.updated_at or "")>t.stamp) then
                   t.state=r.state
                   t.task=r.title or r.msg
                   t.stamp=r.updated_at or ""
                 end
+              end
+              if report then
+                t.reports=t.reports or {}
+                t.reports[b.block_id]=report
               end
             end
           end
@@ -301,6 +329,7 @@ struct Rex {
         end
         if t.block then
           if t.title=="Terminal" and live[t.block] then t.title=live[t.block] end
+          if next(live) then t.liveAgents=live end
           t.agent=live[t.block] or t.agent or agent(t.title)
           if t.agent then
             local ref={session_id=s.session_id,block_id=t.block}

@@ -61,11 +61,12 @@ extension Model {
             }
         }
         if !terms.isEmpty { return results.filter(\.projectMatch) + results.filter { !$0.projectMatch } }
+        let pinned = results.filter { $0.host.isEmpty && $0.project.isHome }
         let recentRows = recent.compactMap { path in results.first { $0.host.isEmpty && $0.project.path == path } }
         let active = results.filter { $0.session != nil }
         let others = results.filter { $0.project.parent == nil } + results.filter { $0.project.parent != nil }
         var seen = Set<String>()
-        return (recentRows + active + others).filter { seen.insert($0.id).inserted }
+        return (pinned + recentRows + active + others).filter { seen.insert($0.id).inserted }
     }
 }
 
@@ -79,8 +80,10 @@ struct SessionRows:View {
         VStack(alignment:.leading,spacing:1) {
             if let session = group.session {
                 ForEach(group.live) { tab in
-                    row(tab.agent,session.agentTitle(tab),nil,tab.state) { m.open(group.host,session:session,tab:tab) }
-                        .contextMenu { Button(L("重命名标签")) { m.renameTab(group.host,session,tab) } }
+                    let loading = !compact && tab.foregroundAgent() == "Claude" && tab.agentWorking()
+                    row(tab.agent,session.agentTitle(tab),nil,tab.state,loading:loading) {
+                        m.open(group.host,session:session,tab:tab)
+                    }.contextMenu { Button(L("重命名标签")) { m.renameTab(group.host,session,tab) } }
                 }
             }
             ForEach(showHistory ? group.saved : []) { item in
@@ -91,12 +94,15 @@ struct SessionRows:View {
         }.padding(.leading,compact ? 16 : 43)
     }
 
-    private func row(_ agent:String?,_ title:String,_ date:Date?,_ state:String?,action:@escaping ()->Void) -> some View {
+    private func row(_ agent:String?,_ title:String,_ date:Date?,_ state:String?,loading:Bool = false,action:@escaping ()->Void) -> some View {
         Button(action:action) {
             HStack(spacing:8) {
                 if let mark = AgentMark(rawValue:agent?.lowercased() ?? "") { AgentIcon(mark:mark,size:13) }
                 else { Image(systemName:"terminal").foregroundStyle(.secondary) }
-                Text(title).lineLimit(1).foregroundStyle(.primary.opacity(date == nil ? 0.94 : 0.78))
+                Group {
+                    if loading { AgentTitle(title:title,loading:true) }
+                    else { Text(title) }
+                }.lineLimit(1).foregroundStyle(.primary.opacity(date == nil ? 0.94 : 0.78))
                 Spacer(minLength:0)
                 if let date {
                     if !compact {
