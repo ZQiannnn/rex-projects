@@ -98,7 +98,8 @@ struct PaneGrid: View {
                     let zoom = m.zoomedBlock == current.block
                     let r = zoom && selected ? [0.0,0,1,1] : tile.rect
                     ShellPane(selection:current.withBlock(tile.id),active:visible && selected,visible:visible && (!zoom || selected),
-                              closing:m.closing?.includes(host:current.host,tab:current.tab,block:tile.id) == true) {
+                              closing:m.closing?.includes(host:current.host,tab:current.tab,block:tile.id) == true,
+                              disconnected:{ m.agentChanged(current.host) }) {
                         m.focusPane(tile.id)
                     }
                         .frame(width:max(1,area.size.width*r[2]),height:max(1,area.size.height*r[3]))
@@ -120,19 +121,64 @@ private struct ShellPane: View {
     let active: Bool
     let visible: Bool
     let closing: Bool
+    var disconnected: () -> Void = {}
     let activate: ()->Void
     @AppStorage("terminalSize") var size = 13
     @State private var failure: String?
     @State private var retry = 0
     var body: some View {
         ZStack {
-            GhosttyPane(selection:selection,failure:$failure,active:active,visible:visible,size:size,activate:activate).id(retry)
+            GhosttyPane(selection:selection,failure:$failure,active:active && failure == nil,visible:visible,size:size,activate:activate)
+                .id(retry)
+                .allowsHitTesting(failure == nil)
+                .onChange(of:failure) { _,message in
+                    if message != nil && !closing { disconnected() }
+                }
             if let failure, !closing {
-                HStack {
-                    Text(failure)
-                    Button(L("重新连接")) { self.failure = nil; retry += 1 }
-                }.padding().background(.regularMaterial,in:RoundedRectangle(cornerRadius:10))
+                ReconnectOverlay(message:failure) {
+                    if !active { activate() }
+                    self.failure = nil
+                    retry += 1
+                }
             }
         }
+    }
+}
+
+struct ReconnectOverlay: View {
+    let message: String
+    let reconnect: () -> Void
+
+    var body: some View {
+        Color.black.opacity(0.64).overlay {
+            ViewThatFits {
+                VStack(spacing:8) {
+                    Image(systemName:"exclamationmark.triangle.fill")
+                        .font(.system(size:25)).foregroundStyle(.orange).accessibilityHidden(true)
+                    Text(message).font(.system(size:16,weight:.semibold)).lineLimit(3)
+                    Text(L("当前无法输入，请重新连接终端。"))
+                        .font(.callout).foregroundStyle(.secondary)
+                    retryButton.padding(.top,8)
+                }
+                .multilineTextAlignment(.center)
+                .frame(maxWidth:264).padding(20)
+                .background(Ink.chrome,in:RoundedRectangle(cornerRadius:15))
+                .overlay(RoundedRectangle(cornerRadius:15).strokeBorder(.white.opacity(0.16)))
+                .shadow(color:.black.opacity(0.35),radius:16,y:6)
+                // Keep the action reachable even in a shallow split.
+                retryButton
+            }.padding(8)
+        }
+    }
+
+    private var retryButton: some View {
+        Button(action:reconnect) {
+            Label(L("重新连接"),systemImage:"arrow.clockwise")
+                .font(.system(size:14,weight:.semibold))
+                .foregroundStyle(Ink.pane)
+                .frame(maxWidth:212,minHeight:36)
+                .background(Ink.mint,in:RoundedRectangle(cornerRadius:8))
+                .contentShape(Rectangle())
+        }.buttonStyle(.plain).help(message)
     }
 }

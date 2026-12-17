@@ -34,21 +34,34 @@ private struct Line: View {
 
 struct Sidebar: View {
     @ObservedObject var m: Model
+    @AppStorage("showProjectWorktrees") private var showWorktrees = true
     @State private var query = ""
     @State private var network = false
     @State private var hovered: String?
     @FocusState private var searching: Bool
+    @State private var dropTarget = false
     var body: some View {
         VStack(spacing: 0) {
             HStack {
                 Color.clear.frame(width:70,height:1)
                 Spacer()
+                Button { showWorktrees.toggle() } label: {
+                    Image(systemName:"arrow.triangle.branch")
+                        .font(.system(size:12,weight:.medium))
+                        .foregroundStyle(showWorktrees ? Ink.mint : Color.secondary)
+                        .frame(width:24,height:22)
+                        .background(Ink.mint.opacity(showWorktrees ? 0.13 : 0),in:RoundedRectangle(cornerRadius:5))
+                        .contentShape(Rectangle())
+                }
+                .help(showWorktrees ? L("隐藏项目树中的 Worktree") : L("显示项目树中的 Worktree"))
+                .accessibilityLabel(L("显示项目树中的 Worktree"))
+                .accessibilityAddTraits(showWorktrees ? .isSelected : [])
                 Button { m.selected = nil } label: { Image(systemName:"square.grid.2x2") }.help(L("工作区首页"))
                 if m.busy && m.closing == nil { ProgressView().controlSize(.small) }
                 Button { m.refresh(full:true); m.refreshHistory() } label: { Image(systemName:"arrow.clockwise") }
                     .help(L("刷新项目和会话")).keyboardShortcut("r")
-                Button { m.add() } label: { Image(systemName:"plus") }
-                    .help(L("添加本机项目")).keyboardShortcut("o")
+                Button { m.add() } label: { AddProjectIcon() }
+                    .accessibilityLabel(L("添加本机项目")).help(L("添加本机项目")).keyboardShortcut("o")
             }.buttonStyle(.plain).foregroundStyle(.secondary).padding(.horizontal,13).frame(height:33)
             HStack {
                 Image(systemName:"magnifyingglass").foregroundStyle(.secondary)
@@ -93,12 +106,20 @@ struct Sidebar: View {
                     }
                 }.padding(8)
             }
+            .overlay {
+                if dropTarget {
+                    RoundedRectangle(cornerRadius:10)
+                        .fill(Ink.mint.opacity(0.08))
+                        .strokeBorder(Ink.mint,style:StrokeStyle(lineWidth:1.5,dash:[5,4]))
+                        .padding(6).allowsHitTesting(false)
+                }
+            }
             .dropDestination(for:URL.self) { urls,_ in
                 let dirs = urls.filter { $0.isFileURL && (try? $0.resourceValues(forKeys:[.isDirectoryKey]).isDirectory) == true }
                 m.change { c in dirs.forEach { c.add($0) } }
                 m.scan()
                 return !dirs.isEmpty
-            }
+            } isTargeted: { dropTarget = $0 }
             Divider()
             Agents(m:m)
             Divider()
@@ -177,7 +198,7 @@ struct Sidebar: View {
                 Text(L("未读取到远端项目，仅显示会话")).font(.caption).foregroundStyle(.secondary).padding(.leading,20)
             }
             ForEach(projects.filter { $0.parent == nil }) { p in
-                let children = projects.filter { $0.parent == p.path }
+                let children = showWorktrees ? projects.filter { $0.parent == p.path } : []
                 let visible = children.filter { matches($0.name + " " + $0.path) }
                 if matches(p.name + " " + p.path) || !visible.isEmpty {
                     projectRow(host,p,children)
@@ -196,7 +217,13 @@ struct Sidebar: View {
                 }
             }
             if host.isEmpty && projects.isEmpty && query.isEmpty {
-                Button(L("添加目录或拖入文件夹")) { m.add() }.padding()
+                Button { m.add() } label: {
+                    HStack(spacing:7) {
+                        AddProjectIcon()
+                        Text(L("添加目录或拖入文件夹")).font(.callout)
+                    }.padding(10).frame(maxWidth:.infinity)
+                        .background(Ink.mint.opacity(0.06),in:RoundedRectangle(cornerRadius:8))
+                }.buttonStyle(.plain).padding(6)
             }
           }.padding(.leading,15)
            .overlay(alignment:.leading) { Rectangle().fill(Ink.seam).frame(width:1).padding(.leading,6) }

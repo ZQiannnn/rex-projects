@@ -92,3 +92,86 @@ try:
     print("PASS terminal VT, Unicode, Enter, resize, forward and reconnect")
 finally:
     subprocess.run(cli + ["kill", sid], check=True)
+
+
+# Dense, full-size alternate screens produce a binary Ghostty snapshot larger
+# than one Rex data message (64 KiB). None of its cell records are PTY text.
+grid_file = os.path.join(os.path.dirname(socket), "grid")
+with open(grid_file, "w", encoding="utf-8") as f:
+    f.write("\x1b[?1049h\x1b[2J")
+    for row in range(1, 51):
+        f.write(f"\x1b[{row};1H\x1b[48;2;50;50;50m第{row}行" + "─" * 188 + "\x1b[0m")
+    f.write("\x1b[10;45r\x1b[45;1H")
+grid = json.loads(subprocess.check_output(cli + [
+    "new", "LargeScreen", "--json", "--shell=none", "--", "/bin/sh", "-c",
+    'stty -echo; read first; cat "$1"; read second; printf "READY-中文"; read last',
+    "grid", grid_file,
+]))
+sid = grid["session_id"]
+bid = grid["initial_windows"][0]["block_ids"][0]
+try:
+    ref = ["-s", sid, "-b", bid]
+    subprocess.check_output(cli + ["block", "call", *ref, "resize", '{"columns":203,"rows":50}'])
+    subprocess.check_call(cli + ["block", "send", *ref, "draw\r"])
+    for _ in range(60):
+        if "第50行" in subprocess.check_output(cli + ["capture", *ref, "--trim"]).decode():
+            break
+        time.sleep(.05)
+    else:
+        raise AssertionError("grid not drawn")
+    with subprocess.Popen([bridge, socket, sid, bid, "203", "50"],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE) as term:
+        try:
+            size = int.from_bytes(term.stdout.read(4), "big")
+            assert 0 < size < 64 * 1024 * 1024
+            frame = term.stdout.read(size).decode()
+            assert frame.count("─") == 50 * 188 and "\x1b[10;45r" in frame
+            term.stdin.write(json.dumps({"input": "next\r"}).encode() + b"\n")
+            term.stdin.flush()
+            marker = "READY-中文".encode()
+            live = wait_for(term, marker)
+            # Rex may include an in-band resize announcement after the snapshot.
+            assert b"\x00" not in live and "�" not in live.decode()
+            assert live.count(marker) == 1
+            print("PASS fragmented 203x50 snapshot, scroll region and live Unicode")
+        finally:
+            term.terminate()
+finally:
+    subprocess.run(cli + ["kill", sid], check=True)
+
+
+# Probe the PTY after attachment, as a running TUI would on focus. The server
+# must answer even when the local renderer is still replaying the initial VT.
+probe = r"""
+import os, select, tty
+tty.setraw(0)
+os.write(1, b"PROBE-READY")
+os.read(0, 1)
+os.write(1, b"\x1b]10;?\x07\x1b]11;?\x1b\\\x1b[?996n")
+reply = b""
+while select.select([0], [], [], .3)[0]:
+    reply += os.read(0, 1024)
+os.write(1, b"REPLY-" + reply.hex().encode() + b"-END")
+os.read(0, 1)
+"""
+color = json.loads(subprocess.check_output(cli + [
+    "new", "Colors", "--json", "--shell=none", "--", sys.executable, "-c", probe,
+]))
+sid = color["session_id"]
+bid = color["initial_windows"][0]["block_ids"][0]
+try:
+    with subprocess.Popen([bridge, socket, sid, bid, "100", "30"],
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0) as term:
+        try:
+            wait_for(term, b"PROBE-READY")
+            term.stdin.write(b'{"input":"?"}\n')
+            data = wait_for(term, b"-END")
+            reply = bytes.fromhex(data.split(b"REPLY-")[1].split(b"-END")[0].decode())
+            assert reply == (b"\x1b]10;rgb:f3f3/f5f5/fafa\x07"
+                             b"\x1b]11;rgb:1111/1414/1818\x1b\\\x1b[?997;1n"), reply
+            assert b"\x1b]10;?" not in data and b"\x1b]11;?" not in data and b"\x1b[?996n" not in data
+            print("PASS dark terminal colors and single PTY response")
+        finally:
+            term.terminate()
+finally:
+    subprocess.run(cli + ["kill", sid], check=True)

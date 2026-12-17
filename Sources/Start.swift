@@ -1,19 +1,5 @@
 import SwiftUI
 
-enum Ink {
-    static let pane = Color(red:0.069,green:0.078,blue:0.096)
-    static let rail = Color(red:0.137,green:0.141,blue:0.157)
-    static let chrome = Color(red:0.102,green:0.11,blue:0.129)
-    static let seam = Color.white.opacity(0.08)
-    static let mint = Color(red:0.38,green:0.84,blue:0.78)
-
-    static func accent(_ project:Project, in projects:[Project]) -> Color {
-        let rgb = project.displayRGB(in:projects)
-        let base = Color(red:Double(rgb >> 16 & 255)/255, green:Double(rgb >> 8 & 255)/255, blue:Double(rgb & 255)/255)
-        return base.mix(with:.white,by:0.18)
-    }
-}
-
 struct ProjectMark: View {
     let name: String
     let tint: Color
@@ -26,6 +12,16 @@ struct ProjectMark: View {
             .foregroundStyle(tint)
             .frame(width:size,height:size)
             .background(tint.opacity(0.15),in:RoundedRectangle(cornerRadius:size*0.27))
+    }
+}
+
+struct AddProjectIcon: View {
+    var body: some View {
+        Image(systemName:"folder.fill.badge.plus")
+            .symbolRenderingMode(.palette)
+            .foregroundStyle(Ink.mint,Color.white.opacity(0.8))
+            .font(.system(size:15,weight:.medium))
+            .frame(width:21,height:21)
     }
 }
 
@@ -87,7 +83,7 @@ struct Start: View {
     @State private var expanded = Set<String>()
 
     var body: some View {
-        let groups = m.results(for:query)
+        let groups = m.results(for:query,home:true)
         let searching = !query.trimmingCharacters(in:.whitespacesAndNewlines).isEmpty
         GeometryReader { area in
             let compact = area.size.height < 560
@@ -108,7 +104,7 @@ struct Start: View {
                 HStack(spacing:12) {
                     Button { m.add() } label: {
                         HStack(spacing:9) {
-                            Image(systemName:"folder.badge.plus").foregroundStyle(Ink.mint)
+                            AddProjectIcon()
                             Text(L("添加项目"))
                             Spacer(minLength:0)
                             if area.size.width > 500 { Text("⌘O").foregroundStyle(.secondary).font(.callout) }
@@ -159,13 +155,19 @@ struct Start: View {
                             let p = group.project
                             if !group.host.isEmpty { Text(group.host).font(.caption).foregroundStyle(.secondary).padding(.leading,12) }
                             let showing = searching || expanded.contains(group.id)
-                            StartRow(project:p,tint:Ink.accent(p,in:m.catalog.projects),
-                                     live:group.session?.tabs?.count ?? 0,local:group.host.isEmpty,
-                                     historyCount:searching ? 0 : group.saved.count,
-                                     expanded:Binding(get:{ expanded.contains(group.id) },set:{ value in
-                                         if value { expanded.insert(group.id) } else { expanded.remove(group.id) }
-                                     })) { launch in
-                                m.open(group.host,project:p,launch:launch)
+                            if p.parent != nil {
+                                Label(p.name,systemImage:"arrow.triangle.branch")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                    .padding(.leading,12).padding(.top,8)
+                            } else {
+                                StartRow(project:p,tint:Ink.accent(p,in:m.catalog.projects),
+                                         live:group.session?.tabs?.count ?? 0,local:group.host.isEmpty,
+                                         historyCount:searching ? 0 : group.saved.count,
+                                         expanded:Binding(get:{ expanded.contains(group.id) },set:{ value in
+                                             if value { expanded.insert(group.id) } else { expanded.remove(group.id) }
+                                         })) { launch in
+                                    m.open(group.host,project:p,launch:launch)
+                                }
                             }
                             if !group.live.isEmpty || (showing && !group.saved.isEmpty) {
                                 SessionRows(m:m,group:group,showHistory:showing)

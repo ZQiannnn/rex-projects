@@ -25,7 +25,7 @@ struct ProjectResult: Identifiable {
 }
 
 extension Model {
-    func results(for text:String) -> [ProjectResult] {
+    func results(for text:String, home:Bool = false) -> [ProjectResult] {
         let terms = text.split(whereSeparator:\.isWhitespace).map(String.init)
         func matches(_ value:String) -> Bool { terms.allSatisfy { value.localizedCaseInsensitiveContains($0) } }
         let historyByPath = Dictionary(grouping:history,by:\.path)
@@ -33,12 +33,17 @@ extension Model {
         for host in allHosts {
             let projects = host.isEmpty ? catalog.projects : remotes[host]?.projects ?? []
             for p in projects {
+                // Home lists only root folders. Keep matching worktree sessions searchable.
+                let sessionsOnly = home && p.parent != nil
+                if sessionsOnly && terms.isEmpty { continue }
                 let session = snapshots[host]?.session(p)
                 let context = [host,p.name,p.path].joined(separator:" ")
-                let direct = matches(context)
+                let folderMatch = matches(context)
+                let direct = !sessionsOnly && folderMatch
+                let sessionContext = sessionsOnly && folderMatch ? "" : context
                 let tabs = (session?.tabs ?? []).filter { $0.agent != nil || (!terms.isEmpty && !direct) }
                 let live = tabs.filter { tab in
-                    direct || matches([context,tab.agent,session?.agentTitle(tab),tab.reportedTopic].compactMap { $0 }.joined(separator:" "))
+                    direct || matches([sessionContext,tab.agent,session?.agentTitle(tab),tab.reportedTopic].compactMap { $0 }.joined(separator:" "))
                 }
                 let saved = host.isEmpty ? historyByPath[p.path] ?? [] : []
                 // Skip the newest matching copy only. Different sessions can share a title.
@@ -48,7 +53,7 @@ extension Model {
                         topics.remove(at:index)
                         return false
                     }
-                    return direct || matches(context + " " + row.agent + " " + row.title + " " + row.id.uuidString)
+                    return direct || matches(sessionContext + " " + row.agent + " " + row.title + " " + row.id.uuidString)
                 }
                 if direct || !live.isEmpty || !filtered.isEmpty {
                     results.append(ProjectResult(host:host,project:p,session:session,projectMatch:direct,live:live,saved:filtered))

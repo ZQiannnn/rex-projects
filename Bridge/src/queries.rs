@@ -5,6 +5,7 @@
 #[derive(Default)]
 pub struct Queries {
     pending: Vec<u8>,
+    themed: bool,
 }
 
 fn server_handles(body: &[u8]) -> bool {
@@ -18,17 +19,41 @@ fn server_handles(body: &[u8]) -> bool {
 }
 
 impl Queries {
+    pub fn new(themed: bool) -> Self {
+        Self {
+            themed,
+            ..Self::default()
+        }
+    }
+
     pub fn forward(&mut self, bytes: &[u8], out: &mut impl std::io::Write) -> std::io::Result<()> {
         let mut start = 0;
         for (i, &b) in bytes.iter().enumerate() {
-            if b == 0x1b {
+            // Only servers accepting set_theme answer OSC 10/11/12. Keep
+            // color setters, titles and arbitrary OSC payloads streaming.
+            if self.themed && self.pending.starts_with(b"\x1b]") {
+                self.pending.push(b);
+                match &self.pending[2..] {
+                    b"10;?\x07" | b"11;?\x07" | b"12;?\x07" | b"10;?\x1b\\" | b"11;?\x1b\\"
+                    | b"12;?\x1b\\" => self.pending.clear(),
+                    [b'1']
+                    | [b'1', b'0'..=b'2']
+                    | [b'1', b'0'..=b'2', b';']
+                    | [b'1', b'0'..=b'2', b';', b'?']
+                    | [b'1', b'0'..=b'2', b';', b'?', 0x1b] => (),
+                    _ => {
+                        out.write_all(&self.pending)?;
+                        self.pending.clear();
+                    }
+                }
+            } else if b == 0x1b {
                 out.write_all(&bytes[start..i])?;
                 out.write_all(&self.pending)?;
                 self.pending.clear();
                 self.pending.push(b);
             } else if self.pending.is_empty() {
                 continue;
-            } else if self.pending.len() == 1 && b == b'[' {
+            } else if self.pending.len() == 1 && (b == b'[' || (self.themed && b == b']')) {
                 self.pending.push(b);
             } else {
                 self.pending.push(b);
@@ -37,7 +62,9 @@ impl Queries {
                         start = i + 1;
                         continue;
                     }
-                    if server_handles(&self.pending[2..]) {
+                    if server_handles(&self.pending[2..])
+                        || (self.themed && &self.pending[2..] == b"?996n")
+                    {
                         self.pending.clear();
                     }
                 }
@@ -53,6 +80,20 @@ impl Queries {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn themed_server_handles_color_queries_across_chunks() {
+        let keep = "中文\x1b]11;#123456\x07\x1b]0;title\x1b\\\x1b[?2031h";
+        let src = format!("\x1b]10;?\x07{keep}\x1b]11;?\x1b\\\x1b]12;?\x07\x1b[?996n!");
+        for size in 1..=src.len() {
+            let mut filter = Queries::new(true);
+            let mut output = Vec::new();
+            for part in src.as_bytes().chunks(size) {
+                filter.forward(part, &mut output).unwrap();
+            }
+            assert_eq!(output, format!("{keep}!").as_bytes());
+        }
+    }
 
     #[test]
     fn fragmented_queries_are_answered_only_by_rex() {

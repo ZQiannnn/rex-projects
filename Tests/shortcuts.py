@@ -41,7 +41,7 @@ with tempfile.TemporaryDirectory(prefix="Blank Rex ") as folder:
         assert status == 0 and sent, data[-500:]
 
     run('''
-for cmd in cc fcc cr cx xr xl pi claude-auto codex-auto; do whence -w "$cmd" || exit 3; done > "$HOME/types"
+for cmd in cc cl cr cx xr xl pi claude-auto codex-auto; do whence -w "$cmd" || exit 3; done > "$HOME/types"
 print -r -- "$_rex_projects_route" > "$HOME/path"
 ''')
     route = resources / "Route"
@@ -56,7 +56,7 @@ print -r -- "$_rex_projects_route" > "$HOME/path"
     run('''
 _rex_projects_route="$HOME"
 cc probe
-fcc probe
+cl probe
 cr probe
 cx probe
 xr probe
@@ -66,12 +66,13 @@ codex-auto probe
 claude-auto probe
 ''')
     assert (home/"log").read_text().splitlines() == [
-        "claude-auto probe", "claude-auto --model fable probe", "claude-auto --resume probe",
+        "claude-auto probe", "claude-auto --continue probe", "claude-auto --resume probe",
         "codex-auto probe", "codex-auto resume probe", "codex-auto resume --last probe",
         "pi-auto probe", "codex-auto probe", "claude-auto probe"]
-    (home/".zshrc").write_text("alias cc='print custom-cc'\nfunction cx { print custom-cx }\n")
-    run('cc > "$HOME/cc"\ncx > "$HOME/cx"')
+    (home/".zshrc").write_text("alias cc='print custom-cc'\nalias cl='print custom-cl'\nfunction cx { print custom-cx }\n")
+    run('cc > "$HOME/cc"\ncl > "$HOME/cl"\ncx > "$HOME/cx"')
     assert (home/"cc").read_text().strip() == "custom-cc"
+    assert (home/"cl").read_text().strip() == "custom-cl"
     assert (home/"cx").read_text().strip() == "custom-cx"
     print("PASS blank login zsh, all seven shortcuts, auto launchers, resume arguments and custom overrides")
 

@@ -146,6 +146,9 @@ def inspect(get, state, expected, backend="lumaroute", group=GROUP):
         raise ValueError("请将澄径混合端口设为 7890")
     if not online():
         raise ValueError("网络不可用")
+    # Reuse the verified runtime config. Never export credentials or the full config.
+    state["proxy_ports"] = sorted({p for key in ("mixed-port", "port", "socks-port", "redir-port", "tproxy-port")
+                                   if type(p := cfg.get(key)) is int and 0 < p <= 65535})
     proxies = get("proxies")["proxies"]
     # Mihomo exposes selected groups and live flows, not Kite's route/match.
     # Check the rule before the first connection. Never call a remote probe.
@@ -197,6 +200,8 @@ def snapshot(expected=(), *, path=None, backend="lumaroute"):
         conn = Controller(path or lumaroute_config(), backend)
         try:
             inspect(conn.read_state, state, expected, backend)
+            if backend == "clearpath":
+                state["proxy_ports"].append(conn.port)
         finally:
             conn.close()
     except FileNotFoundError:

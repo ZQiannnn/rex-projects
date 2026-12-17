@@ -137,7 +137,7 @@ private struct TerminalPane: View {
                 Spacer()
                 if !current.host.isEmpty { Label(current.host,systemImage:"network").foregroundStyle(.secondary) }
                 if project != nil {
-                    ForEach([Launch.claude,.fable,.resume,.codex,.codexResume,.codexLast,.pi,.terminal].filter { $0 != .pi || current.host.isEmpty },id:\.self) { item in
+                    ForEach(Launch.allCases.filter { $0 != .pi || current.host.isEmpty },id:\.self) { item in
                         QuickLaunch(item:item) { m.quickLaunch(item) }
                     }
                 }
@@ -168,7 +168,7 @@ private struct TabButton: View {
             Button(action:select) {
                 HStack(spacing:8) {
                     Image(systemName:"terminal").foregroundStyle(active ? Ink.mint : .secondary)
-                    Text(title).lineLimit(1)
+                    Text(title).font(.system(size:11.5)).lineLimit(1)
                     Spacer(minLength:0)
                 }.padding(.leading,13).frame(maxWidth:.infinity,maxHeight:.infinity)
                     .contentShape(Rectangle())

@@ -94,6 +94,7 @@ func backendRequest(_ args: [String], payload: [String: Any]? = nil) -> [String:
         menu.delegate = self
         item.menu = menu
         projects.routes.owner = self
+        projects.routes.updates.schedule()
         let workspace = !CommandLine.arguments.contains("--menu-only")
         let firstRun = workspace && !FileManager.default.fileExists(atPath:Catalog.file.path)
         if workspace {
@@ -121,6 +122,16 @@ func backendRequest(_ args: [String], payload: [String: Any]? = nil) -> [String:
         let alarm = projects.routes.exit.alarm
         item.button?.title = alarm ? " ⚠︎" : ""
         item.button?.imagePosition = alarm ? .imageLeading : .imageOnly
+    }
+
+    func canRestartForUpdate() -> Bool {
+        guard !projects.model.installingServer, NSApp.modalWindow == nil,
+              !NSApp.windows.contains(where:{ $0.attachedSheet != nil }) else { return false }
+        return preferences.window.map { preferences.windowShouldClose($0) } ?? true
+    }
+
+    func applicationShouldTerminate(_ sender:NSApplication) -> NSApplication.TerminateReply {
+        projects.routes.updates.phase == .restarting ? .terminateCancel : .terminateNow
     }
 
     @objc func openSettings() {
@@ -184,7 +195,7 @@ func backendRequest(_ args: [String], payload: [String: Any]? = nil) -> [String:
         show.target = self
         addEgressMenu()
         menu.addItem(.separator())
-        label(L("切换对下次启动 cc / fcc / codex / pi 生效"))
+        label(L("切换对下次启动 cc / cl / cr / codex / pi 生效"))
         let agents = snapshot["agents"] as? [String: [String: Any]] ?? [:]
         let providers = snapshot["providers"] as? [[String: Any]] ?? []
         for (agent, name) in [("claude", "Claude"), ("codex", "Codex")] {

@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 import io
 import json
+import socket
 import tempfile
 import threading
 import unittest
@@ -56,6 +57,12 @@ class ClashTests(unittest.TestCase):
                 valid = self.headers.get("Proxy-Authorization") == test.proxy_auth
                 self.send_response(200 if valid else 407)
                 self.end_headers()
+                if valid and self.path == "intranet.test:8080":
+                    self.connection.settimeout(2)
+                    test.forwarded = [self.rfile.readline()]
+                    while line := self.rfile.readline().strip():
+                        test.forwarded.append(line)
+                    self.wfile.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
 
         def serve():
             server = ThreadingHTTPServer(("127.0.0.1",0),Handler)
@@ -101,6 +108,28 @@ class ClashTests(unittest.TestCase):
         self.fields["secret"]="bad"
         with self.assertRaisesRegex(ValueError,"密钥无效"): self.call("trust")
         self.assertFalse(clash.FILE.exists())
+
+    def test_plain_http_uses_verified_clash_tunnel(self):
+        self.fields.update(username="a", password="b")
+        self.proxy_auth = "Basic YTpi"
+        self.call("trust")
+        def verify():
+            egress.check(self.chain, "clash")
+        with clearpath_gate.session([], {}, verify, router=clash.credentials()) as (cmd, env):
+            self.assertIn(f"localhost:{self.port}\"", cmd[2])
+            address = ("127.0.0.1", int(env["AI_ROUTE_SSH_PORT"]))
+            request = (b"GET http://intranet.test:8080/health?ready=1 HTTP/1.1\r\n"
+                       b"Host: intranet.test:8080\r\nProxy-Authorization: ignored\r\n\r\n")
+            with socket.create_connection(address, timeout=3) as client:
+                client.sendall(request)
+                self.assertIn(b"200 OK", client.makefile("rb").read())
+            self.assertEqual(self.forwarded, [b"GET /health?ready=1 HTTP/1.1\r\n",
+                                              b"host: intranet.test:8080", b"Connection: close"])
+            self.data["/configs"]["mode"] = "direct"
+            with socket.create_connection(address, timeout=3) as client:
+                client.sendall(request)
+                self.assertEqual(client.recv(1), b"")
+            self.assertEqual(self.calls.count("intranet.test:8080"), 1)
 
     def test_invalid_address_or_policy(self):
         for host in ("8.8.8.8:9000","user:pass@localhost:9090","localhost:8080/a","localhost:99999"):

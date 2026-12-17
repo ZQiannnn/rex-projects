@@ -149,7 +149,6 @@ class NikkiTests(unittest.TestCase):
                 patch.object(nikki, 'HOST', address[0]),patch.object(nikki, 'MIXED_PORT', address[1]), \
                 patch.object(nikki.HomeConnection, 'connect', nikki.http.client.HTTPConnection.connect), \
                 patch.object(nikki, 'credentials', return_value=self.auth), \
-                patch.object(gate, 'mcp_endpoint',return_value=urlsplit('http://172.20.1.9:8848/mcp')), \
                 gate.session([], {}, verify, router=True) as (_,env):
             stopped = False
             port = urlsplit(env['HTTP_PROXY']).port

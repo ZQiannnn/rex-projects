@@ -117,36 +117,3 @@ def confirm(server, client, line):
         with server.lock:
             server.providers.update(endpoints)
     client.sendall(sign(server.session_key,b'ok '+match[1]) + b'\n')
-
-
-# Only recognize existing local services when the listener owner matches.
-# In particular, a local proxy occupying a database port is not a database.
-DATABASES = {
-    'postgres': {5432}, 'postmaster': {5432}, 'mysqld': {3306},
-    'mariadbd': {3306}, 'redis-server': {6379}, 'mongod': {27017},
-    'com.docker.backend': {3306,5432,6379,27017,15432},
-}
-
-
-def database_ports(owners):
-    candidates = {port:pids for port,pids in owners.items()
-                  if port in (3306,5432,6379,27017,15432) and len(pids)==1 and 0 not in pids}
-    if not candidates:
-        return set()
-    allowed = set()
-    for port,pids in candidates.items():
-        pid = next(iter(pids))
-        try:
-            name = subprocess.check_output(['/bin/ps','-p',str(pid),'-o','comm='],
-                                           timeout=1,stderr=subprocess.DEVNULL).decode().strip()
-            name = os.path.basename(name)
-            if port in DATABASES.get(name, ()):
-                allowed.add(port)
-            elif name == 'socat' and port == 15432:
-                args = subprocess.check_output(['/bin/ps','-ww','-p',str(pid),'-o','args='],
-                                               timeout=1,stderr=subprocess.DEVNULL)
-                if re.search(rb'(?i)\bTCP[46]?:[^\s,]+:5432(?:[\s,]|$)', args):
-                    allowed.add(port)
-        except (OSError, UnicodeError, subprocess.SubprocessError):
-            continue
-    return allowed

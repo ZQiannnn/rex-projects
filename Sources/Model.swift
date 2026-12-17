@@ -147,10 +147,24 @@ final class Model: ObservableObject {
             do {
                 let snapshot = try await Task.detached(priority:.utility) { try rex.snapshot() }.value
                 guard allHosts.contains(host), version == refreshVersion[host,default:0] else { return }
-                if snapshots[host] != snapshot {
-                    snapshots[host] = snapshot
-                    let live = Set((snapshot.sessions ?? []).flatMap { $0.tabs ?? [] }.map(\.id))
-                    let kept = retained.filter { $0.host != host || $0 == selected || live.contains($0.tab) }
+                if snapshots[host] != snapshot { snapshots[host] = snapshot }
+                // A command may exit independently of the close button. Never reconnect
+                // to a removed window, or keep a removed split as the selected pane.
+                if !busy, snapshot.endpoint != nil, snapshot.incomplete != true {
+                    let sessions = snapshot.sessions ?? []
+                    if let current = selected, current.host == host {
+                        if let session = sessions.first(where:{ $0.id == current.session }) {
+                            if let tab = session.tabs?.first(where:{ $0.id == current.tab }) {
+                                if let block = tab.block, block != current.block,
+                                   let tiles = tab.tiles, !tiles.contains(where:{ $0.id == current.block }) {
+                                    zoomedBlock = nil
+                                    selected = current.withBlock(block)
+                                }
+                            } else if !openKnown(host,session,nil) { selected = nil }
+                        } else { selected = nil }
+                    }
+                    let live = Set(sessions.flatMap { $0.tabs ?? [] }.map(\.id))
+                    let kept = retained.filter { $0.host != host || live.contains($0.tab) }
                     if kept != retained { retained = kept }
                 }
                 if errors[host] != nil { errors[host] = nil }

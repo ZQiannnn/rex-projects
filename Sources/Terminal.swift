@@ -41,6 +41,21 @@ extension Notification.Name {
 }
 
 final class NativeTerminalView: AppTerminalView {
+    var localTerminal = false
+
+    override func paste(_ sender:Any?) {
+        // A local CLI reads screenshots directly from the Mac pasteboard on Ctrl+V.
+        // Keep text and file copies on Ghostty's protected paste path.
+        let board = NSPasteboard.general
+        if localTerminal, window?.firstResponder === self,
+           board.availableType(from:[.string,.fileURL]) == nil,
+           board.availableType(from:[.png,.tiff]) != nil {
+            _ = sendKey(.init(.v,modifiers:.ctrl))
+            return
+        }
+        super.paste(sender)
+    }
+
     override func performKeyEquivalent(with event:NSEvent) -> Bool {
         // Let the workspace and Edit menus resolve Command shortcuts first.
         if event.modifierFlags.contains(.command) { return false }
@@ -62,6 +77,7 @@ struct GhosttyPane: NSViewRepresentable {
         let view = NativeTerminalView(frame:.zero)
         c.view = view
         view.delegate = c
+        view.localTerminal = selection.host.isEmpty
         // Install the Rex backend before attaching the controller. Never spawn a local PTY here.
         view.configuration = TerminalSurfaceOptions(backend:.inMemory(c.session),fontSize:Float(size),
                                                     resizeThrottleMilliseconds:16)
@@ -231,6 +247,10 @@ struct GhosttyPane: NSViewRepresentable {
         private func failed(_ message:String) {
             guard !stopped else { return }
             stop()
+            // Don't let a disconnected surface keep displaying IME preedit.
+            if let view, let window = view.window, window.firstResponder === view {
+                window.makeFirstResponder(nil)
+            }
             failure.wrappedValue = message
         }
         @objc func stop() {

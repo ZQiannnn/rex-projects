@@ -75,11 +75,16 @@ def snapshot(cfg):
     return mihomo_guard.snapshot(cfg["chain"])
 
 
-def check(chain=(), backend="lumaroute"):
+def verified_state(chain, backend):
     state = snapshot({"chain": chain, "backend": backend})
     if state.get("error"):
         raise ValueError(state["error"])
-    return validate(state["chain"], backend)
+    validate(state["chain"], backend)
+    return state
+
+
+def check(chain=(), backend="lumaroute"):
+    return verified_state(chain, backend)["chain"]
 
 
 def history_db():
@@ -248,10 +253,10 @@ def launch(binary, args, *, agent="claude", env=None, bypass_url=None):
     def verify():
         if cfg != policy():
             raise ValueError("联动已变更，请重新启动会话")
-        check(cfg["chain"], cfg["backend"])
+        return verified_state(cfg["chain"], cfg["backend"])
 
     try:
-        verify()
+        state = verify()
     except ValueError as exc:
         record_action(f"已拒绝启动 {agent} · {exc}")
         raise
@@ -264,9 +269,10 @@ def launch(binary, args, *, agent="claude", env=None, bypass_url=None):
             router = controllers.load(cfg["profile"])
             if router.get("profile") != cfg["profile"]:
                 raise ValueError("Clash 配置已变化")
-            verify()
+            state = verify()
         with clearpath_gate.session(command, env or os.environ, verify, bypass_url,
-                                    router=router, on_ready=callbacks.append) as guarded:
+                                    router=router, proxy_ports=state["proxy_ports"],
+                                    on_ready=callbacks.append) as guarded:
             if agent == "codex":
                 wrapped, settings = guarded
                 prefix = wrapped[:-len(command)]

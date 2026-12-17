@@ -13,6 +13,7 @@ struct ControllerChoice: Equatable, Identifiable {
 @MainActor
 final class RoutePanelState: ObservableObject {
     weak var owner: AgentRouteApp?
+    let updates = AppUpdates()
     @Published var snapshot: [String:Any] = [:]
     struct PiChoice: Identifiable {
         let id, name: String
@@ -56,14 +57,16 @@ struct RoutePanel: View {
     @ObservedObject var state: RoutePanelState
     var body: some View {
         GeometryReader { area in
-            HStack(spacing:area.size.width < 950 ? 9 : 16) {
+            let compact = area.size.width < 940
+            HStack(spacing:compact ? 8 : 14) {
                 Button { state.owner?.reloadNow() } label: {
-                    Label("AI Route",systemImage:"arrow.triangle.branch").fontWeight(.semibold)
+                    if compact { Image(systemName:"arrow.triangle.branch") }
+                    else { Label("AI Route",systemImage:"arrow.triangle.branch").fontWeight(.semibold) }
                 }.buttonStyle(.plain).help(L("刷新本机额度与出口"))
                 Rectangle().fill(Ink.seam).frame(width:1,height:14)
                 if let agents = state.snapshot["agents"] as? [String:[String:Any]] {
-                    row("claude","Claude",agents["claude"] ?? [:],wide:area.size.width > 950)
-                    row("codex","Codex",agents["codex"] ?? [:],wide:area.size.width > 950)
+                    row("claude","Claude",agents["claude"] ?? [:],wide:area.size.width > 1070)
+                    row("codex","Codex",agents["codex"] ?? [:],wide:area.size.width > 1070)
                     Menu {
                         ForEach(state.piChoices) { choice in
                             Button((choice.id == state.piSelection ? "✓  " : "") + choice.name) {
@@ -76,7 +79,7 @@ struct RoutePanel: View {
                         HStack(spacing:5) {
                             AgentIcon(mark:.pi)
                             Text("Pi").fontWeight(.medium)
-                            if area.size.width > 1200 && state.piSelection != "local" {
+                            if area.size.width > 1300 && state.piSelection != "local" {
                                 Text(state.piName).foregroundStyle(.secondary).frame(maxWidth:95)
                             }
                             Image(systemName:"chevron.down").foregroundStyle(.secondary).font(.caption2)
@@ -97,17 +100,19 @@ struct RoutePanel: View {
                         Image(systemName:state.exit.alarm ? "exclamationmark.triangle.fill" : "shield")
                             .foregroundStyle(state.exit.alarm ? Color.orange : Ink.mint)
                         Text(state.exit.name.isEmpty ? L("出口保护") : state.exit.name).lineLimit(1).truncationMode(.tail)
-                        if area.size.width > 1060 || state.exit.alarm {
+                        if area.size.width > 1140 || state.exit.alarm {
                             Text(state.exit.state).foregroundStyle(state.exit.alarm ? Color.orange : Color.secondary)
                         }
-                        if !state.exit.alarm, let node = state.exit.chain.last {
+                        if !compact, !state.exit.alarm, let node = state.exit.chain.last {
                             Text(node).truncationMode(.middle).foregroundStyle(.secondary)
                         }
                     }
                 }.menuStyle(.button).buttonStyle(.plain).help(L("本机 · ") + state.exit.state + " " + state.exit.chain.joined(separator:" → "))
                 Button { state.owner?.openSettings() } label: { Image(systemName:"slider.horizontal.3") }
                     .buttonStyle(.plain).help(L("设置…   ⌘,"))
-            }.font(.system(size:12)).lineLimit(1).padding(.horizontal,14)
+                UpdateButton(updates:state.updates) { state.owner?.canRestartForUpdate() == true }
+                    .layoutPriority(2)
+            }.font(.system(size:12)).lineLimit(1).padding(.leading,14).padding(.trailing,9)
                 .frame(maxWidth:.infinity,maxHeight:.infinity)
         }.frame(height:31).background(Ink.chrome)
     }

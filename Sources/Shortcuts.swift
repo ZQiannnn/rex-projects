@@ -82,9 +82,9 @@ extension ProjectsWindow: NSMenuItemValidation {
             entry.representedObject = command
             entry.keyEquivalentModifierMask = flags
         }
-        for action in [Launch.terminal,.claude,.codex,.fable,.resume,.codexResume,.codexLast,.pi] {
+        for action in [Launch.terminal] + Launch.allCases.filter({ $0 != .terminal }) {
             add(action.title,action.key,action.short,action == .terminal ? .command :
-                action == .codexResume ? [.command,.option,.shift] : [.command,.option])
+                action.shiftedShortcut ? [.command,.option,.shift] : [.command,.option])
         }
         menu.addItem(.separator())
         add(L("关闭当前分屏或标签…"),"w","close")

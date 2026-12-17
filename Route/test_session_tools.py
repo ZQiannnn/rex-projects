@@ -41,10 +41,11 @@ class SessionToolsTests(unittest.TestCase):
         for backend in ("nikki", "clearpath"):
             cfg = {"chain": ["AI", "Home"], "backend": backend}
             for agent in ("codex", "claude"):
-                with patch.object(egress, "policy", return_value=cfg), patch.object(egress, "check"), \
+                with patch.object(egress, "policy", return_value=cfg), patch.object(egress, "verified_state", return_value={"proxy_ports": [23456]}), \
                      patch.object(egress, "supervise") as start, patch.object(gate, "session") as session, \
                      patch.object(egress, "protected_codex", return_value=[agent, "--no-daemon"]) as compat:
-                    def guarded(command, env, verify, bypass, *, router, on_ready):
+                    def guarded(command, env, verify, bypass, *, router, proxy_ports, on_ready):
+                        self.assertEqual(proxy_ports, [23456])
                         self.assertEqual(router, backend == "nikki")
                         on_ready(lambda: None)
                         from contextlib import nullcontext
@@ -80,15 +81,6 @@ class SessionToolsTests(unittest.TestCase):
                 patch('os.execvpe') as execute,self.assertRaises(ValueError):
             egress.launch('/bin/false',[])
         execute.assert_not_called()
-
-    def test_only_known_databases(self):
-        with patch.object(subprocess,'check_output',side_effect=[
-                b'/opt/bin/postgres',b'/opt/bin/other', b'/usr/bin/socat',
-                b'socat TCP-LISTEN:15432,reuseaddr,fork TCP:example.test:5432']):
-            ports=tools.database_ports({5432:{1},6379:{2},15432:{3},7890:{1},3306:{1,3}})
-        self.assertEqual(ports,{5432,15432})
-        with patch.object(subprocess,'check_output',side_effect=[b'socat',b'socat TCP-LISTEN:15432 TCP:other:7890']):
-            self.assertFalse(tools.database_ports({15432:{9}}))
 
     @unittest.skipUnless(sys.platform=='darwin','macOS sandbox')
     def test_nested_session_requires_parent_live_policy_and_real_mac_sandbox(self):

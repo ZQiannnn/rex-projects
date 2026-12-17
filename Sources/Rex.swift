@@ -2,12 +2,12 @@ import Foundation
 import Darwin
 
 enum Launch: String, CaseIterable {
-    case claude = "Claude", codex = "Codex", fable = "Claude Fable", resume = "Claude Resume", codexResume = "Codex Resume", codexLast = "Codex Last", pi = "Pi", terminal = "Terminal"
+    case claude = "Claude", claudeLast = "Claude Last", resume = "Claude Resume", codex = "Codex", codexResume = "Codex Resume", codexLast = "Codex Last", pi = "Pi", terminal = "Terminal"
     var short: String {
         switch self {
         case .claude: return "cc"
         case .codex: return "cx"
-        case .fable: return "fcc"
+        case .claudeLast: return "cl"
         case .resume: return "cr"
         case .codexResume: return "xr"
         case .codexLast: return "xl"
@@ -19,8 +19,8 @@ enum Launch: String, CaseIterable {
         switch self {
         case .claude: return L("启动 Claude  ·  cc")
         case .codex: return L("启动 Codex  ·  cx")
-        case .fable: return L("启动 Claude Fable  ·  fcc")
-        case .resume: return L("恢复 Claude  ·  cr")
+        case .claudeLast: return L("继续最近的 Claude 会话  ·  cl")
+        case .resume: return L("选择 Claude 历史会话  ·  cr")
         case .codexResume: return L("选择 Codex 历史会话  ·  xr")
         case .codexLast: return L("继续最近的 Codex 会话  ·  xl")
         case .pi: return L("启动本地 Pi  ·  pi")
@@ -31,7 +31,7 @@ enum Launch: String, CaseIterable {
         switch self {
         case .claude: return "c"
         case .codex: return "x"
-        case .fable: return "f"
+        case .claudeLast: return "l"
         case .resume: return "r"
         case .codexResume: return "x"
         case .codexLast: return "l"
@@ -39,12 +39,13 @@ enum Launch: String, CaseIterable {
         case .terminal: return "t"
         }
     }
+    var shiftedShortcut: Bool { self == .codexResume || self == .claudeLast }
     var shortcut: String {
-        (self == .terminal ? "⌘" : self == .codexResume ? "⌥⇧⌘" : "⌥⌘") + key.uppercased()
+        (self == .terminal ? "⌘" : shiftedShortcut ? "⌥⇧⌘" : "⌥⌘") + key.uppercased()
     }
     var options: [String] {
         var args: [String] = []
-        if self == .fable { args += ["--model","fable"] }
+        if self == .claudeLast { args.append("--continue") }
         if self == .resume { args.append("--resume") }
         if self == .codexResume { args = ["resume"] }
         if self == .codexLast { args = ["resume","--last"] }
@@ -68,18 +69,34 @@ enum Launch: String, CaseIterable {
             let script = #"for base in "$HOME/Applications" /Applications; do dir="$base/Rex Projects.app/Contents/Resources/Shell"; if [ -r "$dir/.zshenv" ]; then export REX_PROJECTS_ZDOTDIR="$ZDOTDIR" ZDOTDIR="$dir"; break; fi; done; exec /bin/zsh -il"#
             return ["--shell=none","--","/bin/sh","-c",script]
         }
-        let tool = routeTool
-        if local {
-            let folder = Bundle.main.resourceURL!.appendingPathComponent("Route")
-            var args = ["--", folder.appendingPathComponent(tool).path] + options
-            if let resumeID {
-                if self == .pi { args.append("--session") }
-                args.append(resumeID.uuidString.lowercased())
-            }
-            return args
+        // Keep the terminal alive when its initial agent exits, including SIGINT.
+        // A caught (not ignored) INT is reset to default for the child command.
+        let script = #"""
+        trap ':' INT
+        tool=$1
+        shift
+        if [ "${tool#/}" = "$tool" ]; then
+          app="$HOME/Applications/Rex Projects.app/Contents/Resources/Route/$tool"
+          if [ ! -x "$app" ]; then app="/Applications/Rex Projects.app/Contents/Resources/Route/$tool"; fi
+          if [ ! -x "$app" ]; then app="$HOME/.local/bin/$tool"; fi
+        else
+          app=$tool
+        fi
+        "$app" "$@"
+        trap - INT
+        dir="${app%/*}/../Shell"
+        if [ -r "$dir/.zshenv" ]; then
+          export REX_PROJECTS_ZDOTDIR="$ZDOTDIR" ZDOTDIR="$dir"
+        fi
+        exec /bin/zsh -il
+        """#
+        let tool = local ? Bundle.main.resourceURL!.appendingPathComponent("Route/" + routeTool).path : routeTool
+        var args = ["--","/bin/sh","-c",script,"rex-projects",tool] + options
+        if local, let resumeID {
+            if self == .pi { args.append("--session") }
+            args.append(resumeID.uuidString.lowercased())
         }
-        let script = #"app="$HOME/Applications/Rex Projects.app/Contents/Resources/Route/$1"; if [ ! -x "$app" ]; then app="/Applications/Rex Projects.app/Contents/Resources/Route/$1"; fi; fallback="$HOME/.local/bin/$1"; shift; if [ -x "$app" ]; then exec "$app" "$@"; else exec "$fallback" "$@"; fi"#
-        return ["--","/bin/sh","-c",script,"rex-projects",tool] + options
+        return args
     }
 }
 
@@ -104,7 +121,7 @@ struct Tab: Identifiable, Decodable, Equatable {
             guard var text = value?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { continue }
             if let split = text.range(of:" | ",options:.backwards) { text = String(text[..<split.lowerBound]) }
             if text.hasPrefix("π - ") || ["terminal", "claude code", "openai codex", "codex resume",
-                "claude resume", "claude fable", "codex last", agent.lowercased()].contains(text.lowercased()) { continue }
+                "claude resume", "claude last", "claude fable", "codex last", agent.lowercased()].contains(text.lowercased()) { continue }
             if !text.isEmpty { return String(text.prefix(120)) }
         }
         return nil
@@ -134,6 +151,7 @@ struct Snapshot: Decodable, Equatable {
     var address: String?
     var sessions: [Session]?
     var endpoint: String?
+    var incomplete: Bool?
     mutating func removeTab(_ id:String,session:String) {
         guard let i = sessions?.firstIndex(where: { $0.id == session }) else { return }
         sessions?[i].tabs?.removeAll { $0.id == id }
@@ -245,6 +263,7 @@ struct Rex {
     for _,s in ipairs(assert(rex.call("session.list")).sessions or {}) do
       local session = {id=s.session_id,label=s.label or ""}
       local attached = rex.call("session.attach",{session_id=s.session_id})
+      if not attached then result.incomplete=true end
       session.active=attached and attached.view.active_window_id
       for _,w in ipairs(attached and attached.view.windows or {}) do
         local t = {id=w.window_id,title=w.label or "Terminal",state="idle",stamp=""}
@@ -596,7 +615,11 @@ extension Rex {
         }
         // Match the short command a user would type at this prompt. The login
         // shell provides the route launchers and preserves user overrides.
-        let command = launch.short
+        // An existing zsh pane may predate cl. Decide before running the agent
+        // so a nonzero exit cannot trigger a second launch.
+        let command = launch == .claudeLast
+            ? "if (( $+functions[cl] || $+aliases[cl] )); then cl; else cc --continue; fi"
+            : launch.short
         let args = try JSONEncoder().encode(["sid":session,"wid":tab,"bid":block,"command":command])
         let result = try run(["do","-e",Self.runHere,"--json","--args",String(decoding:args,as:UTF8.self)])
         switch try JSONDecoder().decode(Reply.self,from:result).state {

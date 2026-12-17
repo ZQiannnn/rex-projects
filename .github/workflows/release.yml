@@ -36,6 +36,8 @@ jobs:
           swift --version
           rustc --version
       - run: bash .github/prepare-macos.sh
+      - name: Test AI Route and macOS sandbox policies
+        run: '"$REX_PYTHON_ROOT/bin/python3.12" -m unittest discover -s Route'
       - run: ./test.sh
       - run: cargo test --manifest-path Bridge/Cargo.toml --locked --release
       - name: Build for testing without the release key

@@ -1,4 +1,4 @@
-"""Per-session HTTPS CONNECT and HTTP MCP gate for Clearpath and Nikki. No TLS interception or public fallback."""
+"""Per-session CONNECT and HTTP proxy for Clearpath, Nikki and Clash. No TLS interception or public fallback."""
 from contextlib import contextmanager
 import http.client
 import ipaddress
@@ -6,7 +6,6 @@ import re
 import os
 import secrets
 import session_tools
-import storage
 import select
 import socket
 import socketserver
@@ -24,51 +23,27 @@ PROXY_PORTS = frozenset({1080, 6152, 6153, 7890, 7891, 7892, 7893, 9090,
                          10808, 10809, 17890, 17891, 17897})
 
 
-def listening_ports():
-    """Return local TCP listeners, including wildcard and IPv6 sockets."""
-    output = subprocess.check_output(
-        ["/usr/sbin/netstat", "-anv", "-p", "tcp"], timeout=2, stderr=subprocess.DEVNULL)
-    owners = {}
-    for row in output.splitlines():
-        fields = row.split()
-        if not fields or not fields[0].startswith(b"tcp") or b"LISTEN" not in fields:
-            continue
-        if len(fields) < 6 or fields[5] != b"LISTEN":
-            raise ValueError("无法识别本机 TCP 监听端口")
-        port = int(fields[3].rsplit(b".", 1)[-1])
-        if not 0 < port <= 65535:
-            raise ValueError("本机 TCP 端口无效")
-        pid = int(fields[10]) if len(fields) > 10 and fields[10].isdigit() else 0
-        owners.setdefault(port, set()).add(pid)
-    return set(owners) - session_tools.database_ports(owners)
-
-
-def sandbox_profile(port, dev):
+def sandbox_profile(port, dev, reserved=()):
     base = '(version 1)(allow default)(deny network-outbound (remote ip "*:*"))'
-    strict = base + f'(allow network-outbound (remote tcp "localhost:{port}"))'
     if not dev:
-        return strict
-    try:
-        busy = listening_ports()
-    except (OSError, ValueError, subprocess.SubprocessError):
-        return strict
-    # Our own gate is already listening. If it is missing, the snapshot
-    # cannot be trusted. Never open loopback on an empty or partial result.
-    if port not in busy or len(busy) > 512:
-        return strict
-    blocked = (busy | PROXY_PORTS | {mihomo_guard.CLEARPATH_PORT}) - {port}
+        return base + f'(allow network-outbound (remote tcp "localhost:{port}"))'
+    # Existing dev servers and new ones get the same policy. Only the gate
+    # may use the known local proxy/controller ports.
+    blocked = (PROXY_PORTS | {mihomo_guard.CLEARPATH_PORT} | set(reserved)) - {port}
+    if any(type(n) is not int or not 0 < n <= 65535 for n in blocked):
+        raise ValueError("本地转发端口无效")
     rules = ''.join(f'(deny network-outbound (remote tcp "localhost:{n}"))'
                     for n in sorted(blocked))
     return base + '(allow network-outbound (remote tcp "localhost:*"))' + rules
 
 
-def restricted(command, env, port):
+def restricted(command, env, port, reserved=()):
     # Applied to this CLI and its descendants only. A client ignoring its
     # proxy environment must still be unable to open an Internet socket.
     if type(port) is not int or not 0 < port < 65536:
         raise ValueError("本地转发端口无效")
     dev = env.get("AI_ROUTE_LOOPBACK", "1") == "1"
-    profile = sandbox_profile(port, dev)
+    profile = sandbox_profile(port, dev, reserved)
     env = session_tools.environment(env, port)
     return [SANDBOX, "-p", profile, *command], env
 
@@ -137,21 +112,6 @@ def relay(client, upstream):
             (upstream if src is client else client).sendall(buf)
 
 
-def mcp_endpoint():
-    """An unconfigured machine has no private MCP exception."""
-    try:
-        url = storage.local_endpoints()["mcp_url"]
-        parsed = urlsplit(url)
-        ip = ipaddress.IPv4Address(parsed.hostname)
-        if (parsed.port and url == f"http://{ip}:{parsed.port}/mcp"
-                and any(ip in ipaddress.ip_network(net) for net in
-                        ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))):
-            return parsed
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
-        pass
-    return None
-
-
 def open_tunnel(host, port, router):
     if isinstance(router, dict):
         import clash
@@ -169,18 +129,39 @@ def open_tunnel(host, port, router):
         raise
 
 
-def forward_mcp(client, endpoint, method, lines, pending, verify, router):
+def forward_http(client, server, lines, pending):
+    # Accept absolute-form HTTP requests only. The upstream CONNECT proxy
+    # resolves the destination and applies its normal routing rules.
+    match = re.fullmatch(rb"(GET|HEAD|POST|PUT|PATCH|DELETE|OPTIONS) (http://[!-~]+) HTTP/1\.[01]", lines[0])
+    if not match:
+        client.sendall(b"HTTP/1.1 405 Method Not Allowed\r\nConnection: close\r\n\r\n")
+        return
+    method, url = match.groups()
+    if b"#" in url or b"\\" in url:
+        return
+    endpoint = urlsplit(url.decode("ascii"))
+    if not re.fullmatch(r"[a-zA-Z0-9._-]+(?::[0-9]{1,5})?", endpoint.netloc):
+        return
+    host = endpoint.hostname.rstrip(".")
+    port = 80 if endpoint.port is None else endpoint.port
+    if not server.allows_destination(host, port) or host in mihomo_guard.AI_TARGETS:
+        client.sendall(b"HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n")
+        return
+    path = (endpoint.path or "/") + ("?" + endpoint.query if b"?" in url else "")
     # One bounded request per connection. Do not turn an HTTP keep-alive
     # socket into an unchecked relay for a second request.
     headers = {}
-    for line in lines:
+    for line in lines[1:]:
         name, sep, value = line.partition(b":")
         name = name.lower()
         if (not sep or not re.fullmatch(rb"[a-z0-9_-]+", name) or name in headers
                 or any(c in value for c in (b"\r", b"\n", b"\x00"))):
             return
         headers[name] = value.strip()
-    if headers.get(b"host") != endpoint.netloc.encode() or b"transfer-encoding" in headers:
+    if headers.get(b"host", b"").lower() != endpoint.netloc.lower().encode():
+        return
+    if b"transfer-encoding" in headers or b"upgrade" in headers:
+        client.sendall(b"HTTP/1.1 501 Not Implemented\r\nConnection: close\r\n\r\n")
         return
     length = headers.get(b"content-length", b"0")
     if not re.fullmatch(rb"[0-9]{1,10}", length) or len(pending) > int(length):
@@ -188,15 +169,20 @@ def forward_mcp(client, endpoint, method, lines, pending, verify, router):
     expect = headers.pop(b"expect", b"").lower()
     if expect not in (b"", b"100-continue"):
         return
-    for name in (b"connection", b"proxy-connection", b"proxy-authorization",
-                 b"keep-alive", b"upgrade", b"te", b"trailer"):
+    for token in headers.get(b"connection", b"").lower().split(b","):
+        name = token.strip()
+        if name in (b"host", b"content-length"):
+            return
         headers.pop(name, None)
-    verify()
-    proxy = open_tunnel(endpoint.hostname, endpoint.port, router)
+    for name in (b"connection", b"proxy-connection", b"proxy-authorization",
+                 b"keep-alive", b"te", b"trailer"):
+        headers.pop(name, None)
+    server.verify()
+    proxy = open_tunnel(host, port, server.router)
     try:
         if expect:
             client.sendall(b"HTTP/1.1 100 Continue\r\n\r\n")
-        request = method + b" /mcp HTTP/1.1\r\n"
+        request = method + b" " + path.encode("ascii") + b" HTTP/1.1\r\n"
         request += b"".join(k + b": " + v + b"\r\n" for k, v in headers.items())
         proxy.send(request + b"Connection: close\r\n\r\n" + pending)
         remaining = int(length) - len(pending)
@@ -213,31 +199,53 @@ def forward_mcp(client, endpoint, method, lines, pending, verify, router):
         proxy.close()
 
 
+def ipv4_literal(host):
+    try:
+        return ipaddress.IPv4Address(socket.inet_aton(host))
+    except OSError:
+        return None
+
+
 def local_target(host):
     # A loopback request must go through the child's sandbox, never back
     # through a proxy (where localhost would refer to the proxy machine).
     host = host.rstrip(".").lower()
-    if host == "localhost" or host.endswith(".localhost"):
-        return True
-    try:
-        address = ipaddress.IPv4Address(socket.inet_aton(host))
-    except OSError:
-        return False
-    return address.is_loopback or address.is_unspecified
+    address = ipv4_literal(host)
+    if address is not None:
+        return address.is_loopback or address.is_unspecified
+    return host == "localhost" or host.endswith(".localhost")
 
 
 class SessionServer(socketserver.ThreadingTCPServer):
     daemon_threads = True
 
-    def __init__(self, verify, router, bypass_url):
+    def __init__(self, verify, router, bypass_url, proxy_ports):
         self.session_key = secrets.token_bytes(32)
         self.verify = verify
         self.router = router
-        self.mcp = mcp_endpoint()
+        self.proxy_host = LOOPBACK
+        self.proxy_ports = set(proxy_ports)
+        if isinstance(router, dict):
+            controller = urlsplit(router["controller"])
+            self.proxy_host = controller.hostname
+            self.proxy_ports.add(int(router["proxy_port"]))
+            if controller.port:
+                self.proxy_ports.add(controller.port)
+        elif router is True:
+            import nikki
+            self.proxy_host = nikki.HOST
+            self.proxy_ports.update((nikki.API_PORT, nikki.MIXED_PORT))
         self.lock = threading.Lock()
         self.clients = set()
         self.providers = direct_endpoints(bypass_url)
         super().__init__((LOOPBACK, 0), Tunnel)
+
+    def allows_destination(self, host, port):
+        if not host or not 0 < port <= 65535 or local_target(host):
+            return False
+        # Also protect a LAN router's control and proxy listeners without
+        # reserving the same custom ports on the developer's own Mac.
+        return port not in self.proxy_ports or str(ipv4_literal(host)) != self.proxy_host
 
     def disconnect(self):
         with self.lock:
@@ -277,18 +285,12 @@ class Tunnel(socketserver.BaseRequestHandler):
             match = re.fullmatch(rb"CONNECT ([a-zA-Z0-9._-]+):([0-9]{1,5}) HTTP/1\.[01]",
                                  lines[0])
             if not match:
-                endpoint = self.server.mcp
-                plain = re.fullmatch(rb"(POST|GET) (\S+) HTTP/1\.[01]", lines[0])
-                if plain and endpoint and plain[2] == endpoint.geturl().encode():
-                    forward_mcp(client, endpoint, plain[1], lines[1:], pending, self.server.verify, self.server.router)
-                    return
-                client.sendall(b"HTTP/1.1 405 CONNECT Required\r\n\r\n")
+                forward_http(client, self.server, lines, pending)
                 return
-            host, port = match[1].decode().lower(), int(match[2])
-            if not 0 < port < 65536 or local_target(host):
+            host, port = match[1].decode().lower().rstrip("."), int(match[2])
+            if not self.server.allows_destination(host, port):
                 return
             self.server.verify()
-            host = host.rstrip(".")
             with self.server.lock:
                 target = (host, port) in self.server.providers
                 if not target and any(k[0] == host for k in self.server.providers):
@@ -320,13 +322,14 @@ class Tunnel(socketserver.BaseRequestHandler):
 
 
 @contextmanager
-def session(command, env, verify, bypass_url=None, *, router=False, on_ready=None):
-    with SessionServer(verify, router, bypass_url) as server:
+def session(command, env, verify, bypass_url=None, *, router=False, proxy_ports=(), on_ready=None):
+    with SessionServer(verify, router, bypass_url, proxy_ports) as server:
         thread = threading.Thread(target=server.serve_forever, args=(0.1,), daemon=True)
         thread.start()
         try:
             port = server.server_address[1]
-            args, settings = restricted(command, env, port)
+            reserved = server.proxy_ports if server.proxy_host == LOOPBACK else ()
+            args, settings = restricted(command, env, port, reserved)
             settings[session_tools.PARENT] = f"{os.getpid()}:{port}:{server.session_key.hex()}"
             if on_ready:
                 on_ready(server.disconnect)

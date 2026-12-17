@@ -83,8 +83,8 @@ import Foundation
             precondition(branchHistory.map(\.title) == ["Manual"] && branchHistory[0].launch == .resume)
             for (item,flag) in [(history[0],"--session"),(history[1],"resume"),(branchHistory[0],"--resume")] {
                 let args = item.launch.arguments(local:true,resumeID:item.id)
-                precondition(args.count == 4 && args[1].hasSuffix("/" + item.launch.routeTool))
-                precondition(args[2] == flag && args[3] == item.id.uuidString.lowercased())
+                precondition(args.count == 8 && args[5].hasSuffix("/" + item.launch.routeTool))
+                precondition(args[6] == flag && args[7] == item.id.uuidString.lowercased())
             }
             let active = Tab(id:"1",title:"Codex",state:"idle",stamp:"",block:nil,tiles:nil,agent:"Codex",task:nil,terminalTitle:"Build QA | sample")
             precondition(active.topic == "Build QA")
@@ -132,11 +132,11 @@ import Foundation
         precondition(catalog.projects.isEmpty)
         precondition(Launch.claude.arguments(local:true).last!.contains("/claude-auto") && Launch.codex.arguments(local:true).last!.contains("/codex-auto"))
         precondition(Set(Launch.allCases.map(\.shortcut)).count == Launch.allCases.count)
-        precondition(Launch.claude.options.isEmpty && Launch.fable.options == ["--model","fable"])
+        precondition(Launch.claude.options.isEmpty && Launch.claudeLast.options == ["--continue"] && Launch.claudeLast.short == "cl")
         precondition(Launch.resume.options == ["--resume"])
         for action in [Launch.codex,.codexResume,.codexLast] {
             let args = action.arguments(local:true)
-            precondition(args[1].hasSuffix("/codex-auto"))
+            precondition(args[5].hasSuffix("/codex-auto"))
             precondition(!args.joined().contains("bypass"))
             precondition(action.arguments(local:false).suffix(action.options.count) == action.options[...])
         }
@@ -211,6 +211,30 @@ import Foundation
             let shell = dir.appendingPathComponent("Shell")
             try FileManager.default.createDirectory(at:shell,withIntermediateDirectories:false)
             try FileManager.default.copyItem(at:URL(fileURLWithPath:"Shell/.zshenv"),to:shell.appendingPathComponent(".zshenv"))
+            // A dedicated agent tab must survive an interrupt in the agent.
+            do {
+                var args = Launch.claude.arguments(local:true)
+                args[5] = "/bin/sleep"
+                args.append("30")
+                let raw = try rex.run(["new","InterruptQA","--json","-c",tools.path,"--env","ZDOTDIR="+tools.path] + args)
+                let id = try JSONDecoder().decode(Created.self,from:raw).session_id
+                defer { _ = try? rex.run(["kill",id]) }
+                let (_,tab,block) = try rex.snapshot().terminal(.init(session:id))
+                Thread.sleep(forTimeInterval:0.35)
+                try rex.run(["block","send","-s",id,"-b",block,"\u{3}"])
+                Thread.sleep(forTimeInterval:0.45)
+                let (_,after,same) = try rex.snapshot().terminal(.init(session:id,window:tab.id))
+                precondition(after.id == tab.id && same == block)
+                try rex.run(["block","send","-s",id,"-b",block,"printf resumed > ctrl-c-ok\r"])
+                let proof = tools.appendingPathComponent("ctrl-c-ok")
+                for _ in 0..<50 {
+                    if FileManager.default.fileExists(atPath:proof.path) { break }
+                    Thread.sleep(forTimeInterval:0.05)
+                }
+                let value = try String(contentsOf:proof,encoding:.utf8)
+                precondition(value == "resumed")
+                print("PASS Ctrl+C in dedicated tab returns to an interactive shell in the same pane and directory")
+            }
             let data = try rex.run(["new","InPlaceQA","--json","-c",tools.path,"--env","ZDOTDIR="+shell.path,"--env","REX_PROJECTS_ZDOTDIR="+tools.path,"--env","PS1=❯ ","--shell=none","--","/bin/zsh","-i"])
             let sid = try JSONDecoder().decode(Created.self,from:data).session_id
             defer { _ = try? rex.run(["kill",sid]) }
@@ -234,7 +258,7 @@ import Foundation
             } catch is Problem {}
             let record = tools.appendingPathComponent("log")
             var expected = ""
-            for action in [Launch.claude,.codex,.fable,.resume,.codexResume,.codexLast,.pi] {
+            for action in [Launch.claude,.codex,.claudeLast,.resume,.codexResume,.codexLast,.pi] {
                 let placement = try launch(action,pane)
                 precondition(placement == .currentPane)
                 expected += action.routeTool + "|" + action.options.joined(separator:" ") + "|" + tools.path + "\n"

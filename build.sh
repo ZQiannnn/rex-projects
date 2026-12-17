@@ -28,6 +28,7 @@ if [[ ${REX_EMBED_SERVER:-0} == 1 ]]; then
   codesign --verify --deep --strict "$app/Contents/Helpers/Rex Server.app"
 fi
 cp -p Route/{ai-route,route.py,storage.py,egress.py,controllers.py,clash.py,clearpath_gate.py,mihomo_guard.py,nikki.py,session_tools.py,claude-auto,codex-auto,pi-auto,pi_launch.py,pi-provider.mjs,xr,xl,sub-fallback.zsh,aliases.zsh} "$bundle/"
+chmod +x "$bundle/pi-auto"
 cp -R Route/dev-bin Route/dev-shell "$bundle/"
 zsh runtime.sh "$app/Contents/Resources" "$identity"
 ditto Shell "$app/Contents/Resources/Shell"
@@ -74,13 +75,16 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIdentifier</key><string>local.zqian.rex-projects</string>
 <key>CFBundleName</key><string>Rex Projects</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleShortVersionString</key><string>0.9.14</string>
-<key>CFBundleVersion</key><string>31</string>
+<key>CFBundleShortVersionString</key><string>0.9.15</string>
+<key>CFBundleVersion</key><string>32</string>
 <key>LSMinimumSystemVersion</key><string>15.0</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
 PLIST
-if [[ -n ${REX_VERSION:-} ]]; then
+if [[ ${1:-} == dev ]]; then
+  plutil -insert RexDevelopmentBuild -bool YES "$app/Contents/Info.plist"
+  plutil -insert RexBuildDate -string "$(date '+%Y-%m-%d %H:%M')" "$app/Contents/Info.plist"
+elif [[ -n ${REX_VERSION:-} ]]; then
   plutil -replace CFBundleShortVersionString -string "$REX_VERSION" "$app/Contents/Info.plist"
 fi
 codesign --force --timestamp=none --sign "$identity" "$app"

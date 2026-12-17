@@ -29,6 +29,8 @@
 3. **Open your first project.** Press ⌘O or drop a folder into the sidebar. Click it to open a login zsh with your own prompt, environment and aliases. Git enables worktree discovery. The app includes Ghostty, its font and a private Python runtime for AI Route.
 4. **Add agents as needed.** Install Claude Code, Codex or Pi on the Mac that will run the command. Use a native account or configure an API provider. Pi also requires Node.js. Press ⌘, to check installed tools, change languages or enable launch at login in General. The terminal works without agents.
 
+**App updates.** Rex Projects checks GitHub Releases at launch and every 24 hours by default. The version button in the bottom-right corner turns green when an update is available. Click it to read release notes, check manually or turn off automatic checks. Choose **Update and Restart** to download the matching build, verify its SHA-256 and release signature, and replace the app in a writable folder. Sessions keep running on Rex Server while Rex Projects restarts.
+
 > Screenshots show the actual app with sample projects, sessions, usage, proxy nodes and pairing details.
 
 ## Projects and sessions
@@ -39,7 +41,7 @@ Yesterday you asked Codex to work on keyboard shortcuts. Today you only remember
 | --- | --- |
 | Get back to work | Click a project to reuse its terminal. Paths distinguish identical names. The grid button returns home. The ＋ beside a project always creates a tab. |
 | Work on separate branches | Git worktrees appear under their repository, each with its own directory and session. Right-click a local repository to create a branch and worktree from HEAD. This writes to the repository and the new directory. |
-| Organize the sidebar | Collapse hosts, projects and branches independently. Reorder, rename or remove projects, and hide worktrees. Right-click the local host to restore hidden entries. Removing an entry leaves files and active sessions intact. |
+| Organize the sidebar | Click the branch icon at the top of the sidebar to show or hide all worktrees in the project tree. The app remembers your choice. Collapse hosts, projects and branches independently. Reorder, rename or remove projects, and hide worktrees. Right-click the local host to restore hidden entries. Removing an entry leaves files and active sessions intact. |
 | Find a conversation | ⌘P searches names, paths, branches, agents and titles together. Click a live row to switch tabs. Expand the clock to see history and resume by ID. Right-click a tab or an agent to set or restore its automatic title. |
 | See what needs attention | Agents in the lower left lists tasks across connected hosts. Rex events and [OSC 7501](https://www.superlogical.com/rex/docs/build/program-status) provide status updates, with periodic synchronization. Status can be incomplete when tools do not report it. |
 
@@ -53,7 +55,7 @@ Use the buttons beside the project path or their keyboard shortcuts to run in th
 
 | Command | Shortcut | Action |
 | --- | --- | --- |
-| `cc` / `fcc` | ⌥⌘C / ⌥⌘F | Start Claude or request Fable if supported by your account or provider |
+| `cc` / `cl` | ⌥⌘C / ⇧⌥⌘L | Start Claude or continue the latest Claude conversation in this directory |
 | `cr` | ⌥⌘R | Choose a Claude conversation |
 | `cx` | ⌥⌘X | Start Codex through `codex-auto` |
 | `xr` / `xl` | ⇧⌥⌘X / ⌥⌘L | Pick a Codex conversation or resume the last one |
@@ -65,6 +67,8 @@ Use the buttons beside the project path or their keyboard shortcuts to run in th
 | Select a tab / previous or next tab | ⌘1…9 / ⇧⌘← → |
 | Split right or down / move focus / zoom pane | ⌘D or ⇧⌘D / ⌥⌘ arrow keys / ⇧⌘F |
 | Copy, paste, select all / change font size | ⌘C, ⌘V, ⌘A / ⌘+, ⌘−, ⌘0 |
+
+In a local terminal, press **⌘V** with a PNG or TIFF screenshot on the clipboard to send **Ctrl+V** to an app that supports image paste. Text retains the usual paste protection. When the initial command in a new agent tab exits, the tab returns to interactive zsh in the project directory.
 
 Selecting text copies it. Double-click the title bar to zoom or restore the window. Terminal & UI controls project text size, sidebar width, the Agents section and terminal font size. Embedded [Ghostty](https://github.com/Lakr233/libghostty-spm) uses its own configuration and Maple Mono NF CN.
 
@@ -97,7 +101,7 @@ The bottom bar and menu bar share local settings. Choose modes, providers and mo
 | Native | Use the CLI’s own credentials on the execution host. |
 | API | Use the selected provider for that agent. Requires a compatible endpoint and key. API charges may apply. |
 
-**Subscription usage.** Codex usage comes from recent local session logs. For Claude Code, start a native subscription session with the built-in `cc`, `fcc` or `cr`. No manual statusLine setup is needed. After the first response, Rex Projects shows the remaining five-hour and seven-day allowances when Claude Code reports them. Refresh only reads local data.
+**Subscription usage.** Codex usage comes from recent local session logs. For Claude Code, start a native subscription session with the built-in `cc`, `cl` or `cr`. No manual statusLine setup is needed. After the first response, Rex Projects shows the remaining five-hour and seven-day allowances when Claude Code reports them. Refresh only reads local data.
 
 If you have no status line, the current session shows the model and remaining quota. An existing user-level status line keeps its own output. Rex Projects leaves your settings files untouched. Project-specific status lines, explicit `--settings` and custom `CLAUDE_CONFIG_DIR` take precedence and may prevent automatic usage updates.
 
@@ -121,6 +125,10 @@ Suppose Clash switches nodes while Codex is working. Once Rex Projects detects t
 
 **The sandbox prevents accidental direct connections.** Rex Projects checks the route at launch and throughout the session. If the proxy goes offline, the macOS network sandbox blocks the protected session and its child processes from connecting directly to official services. Your browser and other independent apps keep their usual network settings.
 
+**Local development.** Sessions protected by Clearpath, Nikki or a Clash controller allow TCP loopback access (`localhost`, `127.0.0.1`, `::1`) by default. You can start development servers and databases before the session. Common proxy ports and local proxy and controller ports identified at launch remain restricted. Other local services can relay traffic. If you don't trust them, set `AI_ROUTE_LOOPBACK=0` before launching the protected CLI to restrict loopback access to the session's own proxy.
+
+**HTTP and MCP.** The selected proxy routes ordinary HTTP requests after the egress check. Private MCP endpoints need no separate configuration in Rex. Prefer HTTPS because plain HTTP is unencrypted. The gate rejects plain HTTP to protected AI hosts. HTTP request bodies require `Content-Length`. Chunked uploads and protocol upgrades are unsupported. After upgrading or changing proxy ports, launch a fresh CLI process to load the new rules. Reconnecting to a terminal keeps its existing rules.
+
 Verification uses the route and node reported by Clash. The public IP behind the same node can still change.
 
 ## Multiple devices and iPhone
@@ -133,6 +141,18 @@ On the Mac running the task, open **Settings → Hosts** and click **Enable and 
 
 - **Other Macs** — In Rex Projects, open **Settings → Hosts**. Enter a host name and the HTTPS address shown on the original Mac, then click **Add and Connect**. Repeat for each Mac you want to access.
 - **iPhone** — Open Rex, choose **Add Host**, scan the QR code on the original Mac and select your session.
+
+## Local development builds
+
+If Rex Projects is installed in `/Applications`, run `./dev.sh` to build, check and switch to the current checkout. The script backs up the release in `~/Library/Application Support/Rex Projects/Backups/` and keeps your projects, terminal server and login entry. Save pending settings first. The script waits for the previous app to quit before launching the development build. It uses ad hoc signing when no development identity is configured.
+
+Click **DEV** at the bottom right to see the build time. Automatic checks are off by default. Checking releases only shows release information. Run `./dev.sh` again to install local changes.
+
+## Testing updates locally
+
+Run `./test-update.sh` from the repository root. It compiles the current update UI in a separate version `0.0.0` app under `.build` without creating a tag. Click the green button at the bottom right to open the popover. **Update and Restart** replaces only this test copy with the latest signed GitHub release and opens it. That release reads your usual projects and settings. The installed app and normal build remain unchanged.
+
+Run `./test-update.sh --live` to verify the download, signature, swap and rollback in a temporary directory. It simulates a failed launch without opening the app.
 
 ## License
 

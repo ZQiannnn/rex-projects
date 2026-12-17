@@ -18,12 +18,12 @@ if [[ -o interactive ]]; then
             function claude-auto { "$_rex_projects_route/claude-auto" "$@" }
         fi
         local key
-        for key in cc fcc cr cx xr xl pi; do
+        for key in cc cl cr cx xr xl pi; do
             (( ${+aliases[$key]} || ${+functions[$key]} )) && continue
             case "$key" in
                 pi)  function pi  { "$_rex_projects_route/pi-auto" "$@" } ;;
                 cc)  function cc  { "$_rex_projects_route/claude-auto" "$@" } ;;
-                fcc) function fcc { "$_rex_projects_route/claude-auto" --model fable "$@" } ;;
+                cl)  function cl  { "$_rex_projects_route/claude-auto" --continue "$@" } ;;
                 cr)  function cr  { "$_rex_projects_route/claude-auto" --resume "$@" } ;;
                 cx)  function cx  { "$_rex_projects_route/codex-auto" "$@" } ;;
                 xr)  function xr  { "$_rex_projects_route/codex-auto" resume "$@" } ;;
