@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 
 @main struct Checks {
     static func main() throws {
@@ -211,6 +212,13 @@ import Foundation
             precondition(matches.count == 1 && matches[0].block == "b" && matches[0].group == .unread)
             precondition(list(["b":"2"]).matching("Ship").first?.group == .done)
             precondition(list(["b":"1"]).matching("Ship").first?.group == .unread)
+            precondition(tab.readCompletions(["a":"3","b":"2"]) == ["b":"Codex|2"])
+            precondition(tab.readCompletions(["tab":"2"]).isEmpty)
+            precondition(tab.readCompletions(["b":"1"]).isEmpty)
+            var single = tab
+            single.liveAgents = ["b":"Codex"]
+            precondition(single.readCompletions(["tab":"2"]) == ["b":"Codex|2"])
+            precondition(single.readCompletions(["b":"1","tab":"2"]).isEmpty)
             let local = AgentEntry.entries(host:"",projects:[root],snapshot:Snapshot(sessions:[all.entries[0].session]),read:[:])
             let history = (0..<3).map { i in
                 SavedSession(id:UUID(),agent:"Codex",path:root.path,title:i == 2 ? "Notes" : "Ship",
@@ -386,6 +394,23 @@ import Foundation
             let history = SavedSession.read(paths:["/example"],home:dir)
             precondition(history.map(\.title) == ["First question","Task"])
             precondition(history.map(\.launch) == [.pi,.codexResume])
+            do {
+                var writer:OpaquePointer?
+                precondition(sqlite3_open(db.path,&writer) == SQLITE_OK)
+                defer { sqlite3_close(writer) }
+                precondition(sqlite3_exec(writer,"BEGIN EXCLUSIVE",nil,nil,nil) == SQLITE_OK)
+                let busy = SavedSession.load(paths:["/example"],home:dir,previous:history)
+                precondition(busy.retryCodex && busy.sessions == history)
+                precondition(!SavedSession.read(paths:["/example"],home:dir).contains { $0.agent == "Codex" })
+                precondition(sqlite3_exec(writer,"ROLLBACK",nil,nil,nil) == SQLITE_OK)
+                let ready = SavedSession.load(paths:["/example"],home:dir,previous:[])
+                precondition(!ready.retryCodex && ready.sessions == history)
+                precondition(sqlite3_exec(writer,"UPDATE threads SET archived=1 WHERE source='cli'",nil,nil,nil) == SQLITE_OK)
+                let empty = SavedSession.load(paths:["/example"],home:dir,previous:history)
+                precondition(!empty.retryCodex && empty.sessions == [history[0]])
+                precondition(sqlite3_exec(writer,"UPDATE threads SET archived=0 WHERE source='cli'",nil,nil,nil) == SQLITE_OK)
+            }
+            print("PASS Codex busy index keeps displayed history, uncached reads fail closed, successful empty index clears it")
             let branchHistory = SavedSession.read(paths:["/feature"],home:dir)
             let fork = db.deletingLastPathComponent().appendingPathComponent("sessions/child.jsonl")
             try FileManager.default.createDirectory(at:fork.deletingLastPathComponent(),withIntermediateDirectories:true)
@@ -665,20 +690,26 @@ import Foundation
             try FileManager.default.setAttributes([.posixPermissions:0o700],ofItemAtPath:wrapper.path)
             let local = Rex(executable:wrapper.path)
             try FileManager.default.copyItem(atPath:"/bin/sleep",toPath:dir.appendingPathComponent("claude").path)
-            for (command,expected) in [("read -r answer",""),("/bin/bash -c 'sleep 30; :'","bash"),("./claude 30","Claude")] {
-                let script = #"printf "\033]7501;state=idle:app=codex\007"; "# + command + "; :"
+            for state in ["idle","done"] {
+              for (command,expected) in [("read -r answer",""),("/bin/bash -c 'sleep 30; :'","bash"),("./claude 30","Claude")] {
+                let script = #"printf "\033]7501;state=\#(state):app=codex\007"; "# + command + "; :"
                 let raw = try local.run(["new","LocalCloseQA","--json","-c",dir.path,"--shell=none","--","/bin/zsh","-fc",script])
                 let session = try JSONDecoder().decode(Created.self,from:raw).session_id
                 defer { _ = try? local.run(["kill",session]) }
                 Thread.sleep(forTimeInterval:0.35)
-                let (_,tab,_) = try local.snapshot().terminal(.init(session:session))
-                precondition(tab.agent == "Codex" && tab.state == "idle" && !tab.stamp.isEmpty)
-                let jobs = try local.close(session:session,tab:tab.id)
-                guard jobs == (expected.isEmpty ? [] : ["Codex · " + expected]) else {
-                    throw Problem("Expected \(expected) with an idle parent, got \(jobs)")
+                let (_,tab,pane) = try local.snapshot().terminal(.init(session:session))
+                precondition(tab.agent == "Codex" && tab.state == state && !tab.stamp.isEmpty)
+                if state == "done" {
+                    let unread = try local.close(session:session,tab:tab.id)
+                    precondition(unread == ["Codex"])
                 }
+                let jobs = try local.close(session:session,tab:tab.id,readCompletions:tab.readCompletions([pane:tab.stamp]))
+                guard jobs == (expected.isEmpty ? [] : ["Codex · " + expected]) else {
+                    throw Problem("Expected \(expected) with a \(state) parent, got \(jobs)")
+                }
+              }
             }
-            print("PASS local idle agent closes, nested shell and child agent require confirmation")
+            print("PASS local idle and read-done agents close, unread results, nested shells and child agents require confirmation")
             let initial = try rex.network()
             precondition(initial.state == "disabled" && initial.login == nil && initial.pairingAddress == nil)
             let stopped = try rex.network(["off"])

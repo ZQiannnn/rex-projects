@@ -112,7 +112,13 @@ private struct TerminalPane: View {
                                     .contextMenu { Button(L("重命名标签")) { m.renameTab(current.host,session,t) } }
                                 }
                             }.background(HeaderControlArea())
-                        }.onChange(of:current.tab,initial:true) { _,id in reader.scrollTo(id) }
+                        }.task(id:current.tab) {
+                            guard (session.tabs?.count ?? 0) > 1 else { return }
+                            // Wait for the tab strip to replace the home view before scrolling.
+                            await Task.yield()
+                            guard !Task.isCancelled else { return }
+                            reader.scrollTo(current.tab)
+                        }
                     }
                     if let project {
                         Menu {

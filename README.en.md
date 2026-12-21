@@ -104,7 +104,7 @@ flowchart LR
 Rex Server owns terminal processes. The client sends keepalives even when the keyboard is idle. The client replays the current screen before switching to live data and keeps up to five recent tabs connected. Another client can take over terminal sizing. Scrollback may be incomplete after reconnection. Only terminal blocks are rendered. Preserve the path digest at the end of the Rex session name when renaming outside the sidebar.
 
 - **Going home, closing the window or quitting the app** leaves running server sessions in place. Quitting removes the menu bar item. Stopping the server or restarting the Mac can end processes.
-- **Closing a pane or tab** ends its processes. An idle shell or confirmed idle agent usually closes immediately. Running commands, pending interactions and detected busy children trigger a prompt. Remote and in-process tasks depend on reporting. Unsent input can be lost.
+- **Closing a pane or tab** ends its processes. Idle shells and agents marked Idle or Completed can close directly. Unread results, running commands, pending interactions and detected busy children still trigger a prompt. Closing a whole tab checks each pane. Remote and in-process tasks depend on reporting. Unsent input can be lost.
 - **Launch at login** defaults to off. When enabled, signing into macOS opens the menu bar app and starts or reuses Rex Server without showing the workspace. Disable it before moving the app.
 
 ## AI Route

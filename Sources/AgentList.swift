@@ -64,10 +64,7 @@ struct AgentEntry: Identifiable {
                     let report = tab.reports?[block]
                     let stamp = report?.stamp ?? ""
                     var group = AgentGroup(rawValue:report?.state ?? "") ?? .unknown
-                    if group == .done {
-                        let seen = read[block] ?? (agents.count == 1 ? read[tab.id] : nil)
-                        if seen != stamp { group = .unread }
-                    }
+                    if group == .done && !tab.hasReadCompletion(in:block,read:read) { group = .unread }
                     let fallback = L("%@ · 新会话 %d",agent,index+1)
                     var title = tab.topic(in:block) ?? fallback
                     if agents.count > 1, let position = tab.tiles?.firstIndex(where:{ $0.id == block }) {

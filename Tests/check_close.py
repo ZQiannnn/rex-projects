@@ -22,12 +22,14 @@ def call(*args):
     return json.loads(subprocess.check_output(base + list(args)))
 
 
-def close(pane=None, confirmed=False):
+def close(pane=None, confirmed=False, seen=None):
     args = ["do", "-e", lua, "--json", "sid="+sid, "wid="+wid]
     if pane:
         args.append("bid="+pane)
     if confirmed:
         args.append("confirmed=true")
+    for key, value in (seen or {}).items():
+        args.append(f"read_{key}={value}")
     return call(*args)
 
 
@@ -43,7 +45,8 @@ def cleanup():
 
 # A foreground launcher alone cannot distinguish a busy agent from an idle one.
 for app, expected, state in [("codex","Codex","idle"), ("claude","Claude","idle"), ("pi","Pi","idle"),
-                             ("codex","Codex","working"), ("claude","Claude","blocked"), ("pi","Pi","done")]:
+                             ("codex","Codex","working"), ("claude","Claude","blocked"), ("pi","Pi","error"),
+                             ("codex","Codex","done"), ("claude","Claude","done"), ("pi","Pi","done")]:
     sid, wid, first = start()
     try:
         command = f"""/bin/zsh -fc 'printf "\\033]7501;state={state}:app={app}\\007"; sleep 20; :'\r"""
@@ -62,7 +65,22 @@ for app, expected, state in [("codex","Codex","idle"), ("claude","Claude","idle"
         if state != "idle":
             assert close().get("jobs") == [expected]
             assert close(first).get("jobs") == [expected]
-            assert close(confirmed=True).get("closed")
+            stamp = tab["reports"][first]["stamp"]
+            seen = {first: expected + "|" + stamp}
+            if state == "done":
+                assert close(seen={first: expected + "|old"}).get("jobs") == [expected]
+                assert close(seen={first: "Other|" + stamp}).get("jobs") == [expected]
+                if app == "pi":
+                    call("split","-s",sid,"-b",first,"--json","--shell=none","--","/bin/sleep","30")
+                    time.sleep(.3)
+                    assert close(seen=seen).get("jobs") == ["sleep"]
+                    assert close(first,seen=seen).get("closed")
+                    assert close().get("jobs") == ["sleep"]
+                else:
+                    assert close(seen=seen).get("closed")
+            else:
+                assert close(seen=seen).get("jobs") == [expected]
+                assert close(confirmed=True).get("closed")
         elif app == "pi":
             # Closing a tab must still protect another pane's foreground command.
             other = call("split","-s",sid,"-b",first,"--json","--shell=none","--","/bin/sleep","30")
@@ -74,7 +92,7 @@ for app, expected, state in [("codex","Codex","idle"), ("claude","Claude","idle"
             assert close().get("closed")
     finally:
         cleanup()
-print("PASS idle Codex, Claude and Pi close immediately, non-idle agents and busy siblings require confirmation")
+print("PASS idle and read-done Codex, Claude and Pi close immediately, unread, stale and busy panes require confirmation")
 
 sid, wid, first = start()
 try:

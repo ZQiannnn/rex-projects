@@ -130,9 +130,17 @@ final class Model: ObservableObject {
         indexing?.cancel()
         let paths = Set(catalog.projects.map(\.path))
         indexing = Task {
-            let reader = Task.detached(priority:.utility) { SavedSession.read(paths:paths) }
-            let result = await withTaskCancellationHandler(operation: { await reader.value }, onCancel: { reader.cancel() })
-            if !Task.isCancelled && result != history { history = result }
+            for delay in [0,1,3] {
+                if delay > 0 { try? await Task.sleep(for:.seconds(delay)) }
+                guard !Task.isCancelled else { return }
+                let reader = Task.detached(priority:.utility) { [history] in
+                    SavedSession.load(paths:paths,previous:history)
+                }
+                let result = await withTaskCancellationHandler(operation: { await reader.value }, onCancel: { reader.cancel() })
+                guard !Task.isCancelled else { return }
+                if result.sessions != history { history = result.sessions }
+                if !result.retryCodex { return }
+            }
         }
     }
 
@@ -720,7 +728,10 @@ final class Model: ObservableObject {
             }
             do {
                 let rex = Rex(current.host)
-                let jobs = try await Task.detached { try rex.close(session:session.id,tab:tab.id,block:block) }.value
+                let completions = tab.readCompletions(read)
+                let jobs = try await Task.detached {
+                    try rex.close(session:session.id,tab:tab.id,block:block,readCompletions:completions)
+                }.value
                 if !jobs.isEmpty {
                     let label = block == nil ? L("标签") : L("分屏")
                     let alert = NSAlert()

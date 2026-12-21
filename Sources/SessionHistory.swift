@@ -25,16 +25,25 @@ struct SavedSession: Identifiable, Equatable {
 
     // Index only local projects. No transcript data is stored in the app's files.
     static func read(paths:Set<String>, home:URL = FileManager.default.homeDirectoryForCurrentUser) -> [Self] {
-        guard !paths.isEmpty else { return [] }
-        var result = codex(home.appendingPathComponent(".codex/state_5.sqlite"), paths, lineage:true)
+        load(paths:paths,home:home,previous:[]).sessions
+    }
+
+    // Only display refreshes may reuse old rows. A successful empty query
+    // clears the list, and destructive actions always call read without a cache.
+    static func load(paths:Set<String>,home:URL = FileManager.default.homeDirectoryForCurrentUser,
+                     previous:[Self]) -> (sessions:[Self],retryCodex:Bool) {
+        guard !paths.isEmpty else { return ([],false) }
         let fm = FileManager.default
+        let index = home.appendingPathComponent(".codex/state_5.sqlite")
+        let fresh = fm.fileExists(atPath:index.path) ? codex(index,paths,lineage:true) : []
+        var result = fresh ?? previous.filter { $0.agent == "Codex" && paths.contains($0.path) }
         for (agent, folder) in [("Claude", ".claude/projects"), ("Pi", ".pi/agent/sessions")] {
             let root = home.appendingPathComponent(folder)
             let dirs = (try? fm.contentsOfDirectory(at:root,includingPropertiesForKeys:nil,options:.skipsHiddenFiles)) ?? []
             for dir in dirs {
                 let files = (try? fm.contentsOfDirectory(at:dir,includingPropertiesForKeys:[.contentModificationDateKey,.isRegularFileKey,.isSymbolicLinkKey])) ?? []
                 for file in files where file.pathExtension == "jsonl" {
-                    if Task.isCancelled { return [] }
+                    if Task.isCancelled { return ([],false) }
                     guard let values = try? file.resourceValues(forKeys:[.contentModificationDateKey,.isRegularFileKey,.isSymbolicLinkKey]),
                           values.isRegularFile == true, values.isSymbolicLink != true,
                           let updated = values.contentModificationDate,
@@ -44,22 +53,28 @@ struct SavedSession: Identifiable, Equatable {
             }
         }
         var seen = Set<UUID>()
-        return result.sorted { $0.updated > $1.updated }.filter { seen.insert($0.id).inserted }
+        return (result.sorted { $0.updated > $1.updated }.filter { seen.insert($0.id).inserted }, fresh == nil)
     }
 
-    private static func codex(_ file:URL,_ paths:Set<String>,lineage:Bool = false) -> [Self] {
+    private static func codex(_ file:URL,_ paths:Set<String>,lineage:Bool = false) -> [Self]? {
         var db: OpaquePointer?
         defer { sqlite3_close(db) }
-        guard sqlite3_open_v2(file.path,&db,SQLITE_OPEN_READONLY,nil) == SQLITE_OK else { return [] }
+        guard sqlite3_open_v2(file.path,&db,SQLITE_OPEN_READONLY,nil) == SQLITE_OK else { return nil }
+        sqlite3_busy_timeout(db,750)
         var statement: OpaquePointer?
         defer { sqlite3_finalize(statement) }
         for title in ["coalesce(nullif(name,''),title)", "title"] {
             let sql = "SELECT id,cwd,substr(\(title),1,240),updated_at FROM threads WHERE archived=0 AND source IN ('cli','vscode')"
-            if sqlite3_prepare_v2(db,sql,-1,&statement,nil) == SQLITE_OK { break }
+            let status = sqlite3_prepare_v2(db,sql,-1,&statement,nil)
+            if status == SQLITE_OK { break }
+            if status != SQLITE_ERROR { return nil }
         }
-        guard let statement else { return [] }
+        guard let statement else { return nil }
         var rows = [Self]()
-        while sqlite3_step(statement) == SQLITE_ROW {
+        while true {
+            let status = sqlite3_step(statement)
+            if status == SQLITE_DONE { break }
+            guard status == SQLITE_ROW, !Task.isCancelled else { return nil }
             guard let cwd = sqlite3_column_text(statement,1) else { continue }
             let path = String(cString:cwd)
             guard paths.contains(path), let raw = sqlite3_column_text(statement,0),
@@ -221,9 +236,9 @@ struct SavedSession: Identifiable, Equatable {
         // edit its tables or fall back to removing a rollout by filename.
         let dirs = ["/usr/local/bin","/opt/homebrew/bin",home.path + "/.local/bin","/usr/bin"]
         guard let binary = dirs.map({ $0 + "/codex" }).first(where:FileManager.default.isExecutableFile(atPath:)),
-              Self.codex(root.appendingPathComponent("state_5.sqlite"),[path]).contains(where:{
+              Self.codex(root.appendingPathComponent("state_5.sqlite"),[path])?.contains(where:{
                   $0.id == id && $0.updated == updated && $0.title == title
-              }) else {
+              }) == true else {
             throw CocoaError(.fileNoSuchFile)
         }
         let args = ["PATH=" + dirs.joined(separator:":") + ":/bin","CODEX_HOME=" + root.path,

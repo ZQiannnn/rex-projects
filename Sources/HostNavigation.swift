@@ -136,6 +136,8 @@ struct ProjectFilters: View {
         HStack(spacing: HostNavigationLayout.gap) {
             Button { activeOnly.toggle() } label: {
                 Image(systemName: "waveform.path.ecg")
+                    .resizable().scaledToFit().fontWeight(.medium)
+                    .frame(width: 14, height: 14)
                     .frame(width: HostNavigationLayout.buttonWidth, height: 24).contentShape(Rectangle())
             }.buttonStyle(HostShortcutStyle(selected: activeOnly))
                 .help(L("只看有终端的项目")).accessibilityLabel(L("只看有终端的项目"))
@@ -154,17 +156,16 @@ struct ProjectFilters: View {
 private struct WorktreeIcon: View {
     var body: some View {
         Path { path in
-            path.move(to: CGPoint(x: 3.5, y: 5))
-            path.addLine(to: CGPoint(x: 3.5, y: 11))
-            path.move(to: CGPoint(x: 3.5, y: 11.5))
-            path.addCurve(to: CGPoint(x: 12.5, y: 6),
-                          control1: CGPoint(x: 6, y: 7.5),
-                          control2: CGPoint(x: 12.5, y: 10.5))
-            for center in [CGPoint(x: 3.5, y: 3), CGPoint(x: 3.5, y: 13), CGPoint(x: 12.5, y: 4)] {
-                path.addEllipse(in: CGRect(x: center.x - 2, y: center.y - 2, width: 4, height: 4))
+            path.move(to: CGPoint(x: 3, y: 4))
+            path.addLine(to: CGPoint(x: 3, y: 10))
+            path.addCurve(to: CGPoint(x: 11, y: 5),
+                          control1: CGPoint(x: 5, y: 7),
+                          control2: CGPoint(x: 11, y: 9))
+            for center in [CGPoint(x: 3, y: 2.5), CGPoint(x: 3, y: 11.5), CGPoint(x: 11, y: 3.5)] {
+                path.addEllipse(in: CGRect(x: center.x - 1.5, y: center.y - 1.5, width: 3, height: 3))
             }
-        }.stroke(style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-            .frame(width: 16, height: 16)
+        }.stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
+            .frame(width: 14, height: 14)
     }
 }
 

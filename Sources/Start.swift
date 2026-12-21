@@ -153,26 +153,29 @@ struct Start: View {
                                 .frame(maxWidth:.infinity).padding(.vertical,36)
                         }
                         ForEach(groups.prefix(searching || showAll ? groups.count : 5)) { group in
-                            let p = group.project
-                            if !group.host.isEmpty { Text(group.host).font(.caption).foregroundStyle(.secondary).padding(.leading,12) }
-                            let showing = searching || expanded.contains(group.id)
-                            if p.parent != nil {
-                                Label(p.name,systemImage:"arrow.triangle.branch")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                    .padding(.leading,12).padding(.top,8)
-                            } else {
-                                StartRow(project:p,tint:Ink.accent(p,in:m.catalog.projects),
-                                         live:group.session?.tabs?.count ?? 0,local:group.host.isEmpty,
-                                         historyCount:searching ? 0 : group.saved.count,
-                                         expanded:Binding(get:{ expanded.contains(group.id) },set:{ value in
-                                             if value { expanded.insert(group.id) } else { expanded.remove(group.id) }
-                                         })) { launch in
-                                    m.open(group.host,project:p,launch:launch)
+                            // Keep one stable child per project while history loads or expands.
+                            VStack(alignment:.leading,spacing:0) {
+                                let p = group.project
+                                if !group.host.isEmpty { Text(group.host).font(.caption).foregroundStyle(.secondary).padding(.leading,12) }
+                                let showing = searching || expanded.contains(group.id)
+                                if p.parent != nil {
+                                    Label(p.name,systemImage:"arrow.triangle.branch")
+                                        .font(.caption).foregroundStyle(.secondary)
+                                        .padding(.leading,12).padding(.top,8)
+                                } else {
+                                    StartRow(project:p,tint:Ink.accent(p,in:m.catalog.projects),
+                                             live:group.session?.tabs?.count ?? 0,local:group.host.isEmpty,
+                                             historyCount:searching ? 0 : group.saved.count,
+                                             expanded:Binding(get:{ expanded.contains(group.id) },set:{ value in
+                                                 if value { expanded.insert(group.id) } else { expanded.remove(group.id) }
+                                             })) { launch in
+                                        m.open(group.host,project:p,launch:launch)
+                                    }
                                 }
-                            }
-                            if !group.live.isEmpty || (showing && !group.saved.isEmpty) {
-                                SessionRows(m:m,group:group,showHistory:showing)
-                                    .padding(.trailing,6).padding(.bottom,7)
+                                if !group.live.isEmpty || (showing && !group.saved.isEmpty) {
+                                    SessionRows(m:m,group:group,showHistory:showing)
+                                        .padding(.trailing,6).padding(.bottom,7)
+                                }
                             }
                         }
                     }.padding(.vertical,4)

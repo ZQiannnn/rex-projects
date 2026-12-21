@@ -151,6 +151,20 @@ struct Tab: Identifiable, Decodable, Equatable {
         return (agent == "Claude" || agent == "Codex" || agent == "Pi") && reports?[id]?.state == "working"
     }
 
+    func hasReadCompletion(in pane:String, read:[String:String]) -> Bool {
+        guard let report = reports?[pane], report.state == "done", !report.stamp.isEmpty else { return false }
+        let seen = read[pane] ?? (liveAgents?.count == 1 ? read[id] : nil)
+        return seen == report.stamp
+    }
+
+    func readCompletions(_ read:[String:String]) -> [String:String] {
+        var result = [String:String]()
+        for (pane,agent) in liveAgents ?? [:] where hasReadCompletion(in:pane,read:read) {
+            if let report = reports?[pane] { result[pane] = agent + "|" + report.stamp }
+        }
+        return result
+    }
+
     var reportedTopic: String? {
         guard let agent else { return nil }
         for value in [task, terminalTitle] {
@@ -828,18 +842,20 @@ extension Rex {
     // inspecting local descendants. Remote PIDs never identify local processes.
     static let checkClose = programIdentity + "\n" + #"""
     local a=rex.args
-    -- Only an explicit idle report from this foreground process can waive
-    -- confirmation. A different or busy report in the same pane takes priority.
-    local function idleAgent(top,status,app)
+    -- Revalidate each read completion against the live report on every pass.
+    -- A new task, another pane or a newer completion cannot reuse its waiver.
+    local function canCloseAgent(top,status,app,seen)
       if not app or not top.pid then return false end
-      local idle=false
+      local matched=false
       for _,r in ipairs(status and status.records or {}) do
-        if r.state~="idle" then return false end
-        if r.owner and r.owner.pid==top.pid and (agent(r.effective_app) or agent(r.app))==app then
-          idle=true
+        local own=r.owner and r.owner.pid==top.pid and (agent(r.effective_app) or agent(r.app))==app
+        if r.state~="idle" then
+          if r.state~="done" or not own or not r.updated_at or r.updated_at==""
+             or seen~=app.."|"..r.updated_at then return false end
         end
+        if own then matched=true end
       end
-      return idle
+      return matched
     end
     local v=assert(rex.call("session.attach",{session_id=a.sid})).view
     local jobs,inspect={},{}
@@ -859,7 +875,7 @@ extension Rex {
                   local status=rex.call("com.superlogical.terminal.program_status",ref)
                   local app=foregroundAgent(proc,status)
                   if app or not atPrompt(proc) then
-                    if not idleAgent(top,status,app) then
+                    if not canCloseAgent(top,status,app,a["read_"..b.block_id]) then
                       table.insert(jobs,app or top.name or "command")
                     elseif a.checked and not a.checked:find(","..top.pid..",",1,true) then
                       table.insert(inspect,{pid=top.pid,app=app})
@@ -890,11 +906,14 @@ extension Rex {
     return {closed=true}
     """#
 
-    func close(session:String, tab:String, block:String? = nil, confirmed:Bool = false) throws -> [String] {
+    func close(session:String, tab:String, block:String? = nil, readCompletions:[String:String] = [:], confirmed:Bool = false) throws -> [String] {
         struct Probe: Decodable { let pid:pid_t; let app:String }
         struct Result: Decodable { let jobs: [String]?; let closed, missing: Bool?; let inspect:[Probe]? }
         var args = ["do","-e",Self.checkClose,"--json","sid="+session,"wid="+tab]
         if let block { args.append("bid="+block) }
+        for (pane,completion) in readCompletions where block == nil || block == pane {
+            args.append("read_" + pane + "=" + completion)
+        }
         if confirmed { args.append("confirmed=true") }
         let inspectLocal = host.isEmpty && !confirmed
         var result = try JSONDecoder().decode(Result.self,from:run(args + (inspectLocal ? ["checked=none"] : [])))
