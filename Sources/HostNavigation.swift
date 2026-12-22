@@ -131,19 +131,21 @@ struct HostNavigation: View {
 struct ProjectFilters: View {
     @Binding var activeOnly: Bool
     @Binding var showWorktrees: Bool
+    private let iconSize: CGFloat = 11
 
     var body: some View {
         HStack(spacing: HostNavigationLayout.gap) {
             Button { activeOnly.toggle() } label: {
                 Image(systemName: "waveform.path.ecg")
                     .resizable().scaledToFit().fontWeight(.medium)
-                    .frame(width: 14, height: 14)
+                    .frame(width: iconSize, height: iconSize)
                     .frame(width: HostNavigationLayout.buttonWidth, height: 24).contentShape(Rectangle())
             }.buttonStyle(HostShortcutStyle(selected: activeOnly))
                 .help(L("只看有终端的项目")).accessibilityLabel(L("只看有终端的项目"))
                 .accessibilityAddTraits(activeOnly ? .isSelected : [])
             Button { showWorktrees.toggle() } label: {
                 WorktreeIcon()
+                    .frame(width: iconSize, height: iconSize)
                     .frame(width: HostNavigationLayout.buttonWidth, height: 24).contentShape(Rectangle())
             }.buttonStyle(HostShortcutStyle(selected: showWorktrees))
                 .help(showWorktrees ? L("隐藏项目树中的 Worktree") : L("显示项目树中的 Worktree"))
@@ -156,16 +158,15 @@ struct ProjectFilters: View {
 private struct WorktreeIcon: View {
     var body: some View {
         Path { path in
-            path.move(to: CGPoint(x: 3, y: 4))
-            path.addLine(to: CGPoint(x: 3, y: 10))
-            path.addCurve(to: CGPoint(x: 11, y: 5),
-                          control1: CGPoint(x: 5, y: 7),
-                          control2: CGPoint(x: 11, y: 9))
-            for center in [CGPoint(x: 3, y: 2.5), CGPoint(x: 3, y: 11.5), CGPoint(x: 11, y: 3.5)] {
-                path.addEllipse(in: CGRect(x: center.x - 1.5, y: center.y - 1.5, width: 3, height: 3))
+            path.move(to: CGPoint(x: 2, y: 3.25))
+            path.addLine(to: CGPoint(x: 2, y: 7.75))
+            path.addCurve(to: CGPoint(x: 9, y: 4.25),
+                          control1: CGPoint(x: 4, y: 5.5),
+                          control2: CGPoint(x: 9, y: 7))
+            for center in [CGPoint(x: 2, y: 2), CGPoint(x: 2, y: 9), CGPoint(x: 9, y: 3)] {
+                path.addEllipse(in: CGRect(x: center.x - 1.25, y: center.y - 1.25, width: 2.5, height: 2.5))
             }
-        }.stroke(style: StrokeStyle(lineWidth: 1.2, lineCap: .round, lineJoin: .round))
-            .frame(width: 14, height: 14)
+        }.stroke(style: StrokeStyle(lineWidth: 1, lineCap: .round, lineJoin: .round))
     }
 }
 

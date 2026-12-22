@@ -59,6 +59,11 @@ import SQLite3
             let active = ProjectBranch.tree(projects, showWorktrees:true, openPaths:[w.path])
             precondition(active.map(\.root) == [a] && active.first?.children == [w])
             precondition(ProjectBranch.tree(projects, showWorktrees:false, openPaths:[w.path,b.path]).map(\.root) == [b])
+            let sibling = Project(path:"/other",name:"other",parent:a.path)
+            let revealed = ProjectBranch.tree(projects + [sibling], showWorktrees:false,
+                                              openPaths:[w.path,sibling.path], revealing:w.path)
+            precondition(revealed.map(\.root) == [a] && revealed.first?.children == [w])
+            precondition(ProjectBranch.tree(projects, showWorktrees:false, openPaths:[], revealing:w.path).isEmpty)
             precondition(ProjectBranch.tree(projects, showWorktrees:true, openPaths:nil).map(\.root) == [a,b])
             print("PASS open terminal filter preserves worktree ancestry and visibility settings")
         }
@@ -96,6 +101,38 @@ import SQLite3
             precondition(result == nil)
         }
         print("PASS fragmented 192 KiB terminal replay, live boundary and truncated frames")
+        do {
+            precondition(TerminalDrag.scrollInterval(held:0,outside:0) == 0.08)
+            precondition(TerminalDrag.scrollInterval(held:0.4,outside:0) == 0.06)
+            precondition(TerminalDrag.scrollInterval(held:0,outside:24) == 0.06)
+            precondition(TerminalDrag.scrollInterval(held:1,outside:0) == 0.04)
+            precondition(TerminalDrag.scrollInterval(held:0,outside:64) == 0.04)
+            precondition(TerminalDrag.scrollInterval(held:3600,outside:5000) == 0.04)
+            print("PASS bounded drag scrolling by hold time and edge distance")
+        }
+        do {
+            let rows = (0..<50).map { "中文 row \($0)" }
+            func frame(_ start:Int) -> String {
+                (["fixed header"] + rows[start..<(start+8)] + ["prompt","status"]).joined(separator:"\n")
+            }
+            var up = TerminalDrag(screen:frame(20),row:6,column:5)
+            let initial = rows[20..<25].joined(separator:"\n") + "\n中文 r"
+            precondition(up.visibleCells(row:1,column:0,columns:20) == 20..<126)
+            precondition(up.text(row:1,column:0) == initial)
+            precondition(up.text(row:6,column:2) == "文 r")
+            for start in [18,16,14,12,10,10] { up.update(frame(start),upwards:true) }
+            precondition(up.text(row:0,column:1) == rows[10..<25].joined(separator:"\n") + "\n中文 r")
+            up.update(frame(12),upwards:false)
+            precondition(up.text(row:1,column:2) == "文 row 12\n" + rows[13..<25].joined(separator:"\n") + "\n中文 r")
+            for start in [14,16,18,20,20] { up.update(frame(start),upwards:false) }
+            precondition(up.visibleCells(row:0,column:0,columns:20) == 20..<126)
+            precondition(up.text(row:0,column:0) == initial)
+            print("PASS drag highlight and copy before redraw, at scroll limits and back at the original frame")
+            var down = TerminalDrag(screen:frame(10),row:3,column:2)
+            for start in [12,14,16] { down.update(frame(start),upwards:false) }
+            precondition(down.text(row:10,column:1) == "文 row 12\n" + rows[13...23].joined(separator:"\n"))
+            print("PASS cross-screen drag, direction reversal, CJK selection and pinned headers and prompts")
+        }
         do {
             var images = TerminalImages()
             let transfer = "\u{1b}7\u{1b}[11;3H\u{1b}_Ga=T,t=d,f=100,c=30,r=8,q=2,i=49408,m=1,C=1;iVBORw0K\u{1b}\\"

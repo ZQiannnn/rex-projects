@@ -40,7 +40,7 @@ Press **⌘P** and type `atlas keyboard` to find “Add keyboard navigation” i
 | Goal | Action |
 | --- | --- |
 | Switch hosts | Click a host below the search field to jump to its section. Use **+N** to search additional hosts or **All** to return to the top. |
-| Reduce clutter | The waveform shows only projects with open terminals. The branch button beside it toggles worktrees and remembers your choice. Collapse hosts, projects and branches independently. |
+| Reduce clutter | The waveform shows only projects with open terminals. The branch button toggles worktrees. Both settings persist across launches. Collapse hosts, projects and branches independently. |
 | Open a new terminal | Click **＋** beside a project for a new tab. The grid button returns home and leaves terminals running. |
 | Work on separate branches | Right-click a local repository to create a branch and worktree from HEAD. The new directory appears under its repository with independent terminals and sessions. |
 | Organize projects | Sort, rename or remove projects and hide worktrees. Right-click the local host to restore hidden entries. Removing a project keeps files and sessions intact. |

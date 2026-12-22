@@ -72,7 +72,7 @@ struct SessionRows:View {
     var compact = false
 
     var body:some View {
-        VStack(alignment:.leading,spacing:1) {
+        LazyVStack(alignment:.leading,spacing:1) {
             if let session = group.session {
                 ForEach(group.live) { tab in
                     let loading = !compact && (tab.foregroundAgent() == "Claude" || tab.foregroundAgent() == "Pi") && tab.agentWorking()

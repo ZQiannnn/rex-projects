@@ -5,7 +5,7 @@ mkdir -p .build
 python3 Tests/localization.py
 swiftflags=()
 if [[ ${REX_BUILD_UNSANDBOXED:-0} == 1 ]]; then swiftflags+=(-disable-sandbox); fi
-swiftc "${swiftflags[@]}" Sources/{Catalog,Localization,Rex,TailnetClient,TerminalReplay,TerminalImages,TerminalLinks,AgentList,AgentNotifications,MarkdownPreview,SessionHistory,Ink,AgentIcon,HostNavigation,LoginItems}.swift Tests/Checks.swift -o .build/checks
+swiftc "${swiftflags[@]}" Sources/{Catalog,Localization,Rex,TailnetClient,TerminalReplay,TerminalImages,TerminalLinks,TerminalDrag,AgentList,AgentNotifications,MarkdownPreview,SessionHistory,Ink,AgentIcon,HostNavigation,LoginItems}.swift Tests/Checks.swift -o .build/checks
 swiftc "${swiftflags[@]}" Sources/{Catalog,Localization,AppRelease}.swift Tests/UpdateCheck.swift -o .build/update-check
 .build/update-check
 unset REX_TEST_SOCKET

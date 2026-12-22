@@ -212,9 +212,10 @@ struct ProjectBranch: Identifiable {
     let children: [Project]
     var id: String { root.path }
 
-    static func tree(_ projects: [Project], showWorktrees: Bool, openPaths: Set<String>?) -> [ProjectBranch] {
+    static func tree(_ projects: [Project], showWorktrees: Bool, openPaths: Set<String>?,
+                     revealing: String? = nil) -> [ProjectBranch] {
         let children = Dictionary(grouping: projects.filter {
-            showWorktrees && $0.parent != nil && (openPaths?.contains($0.path) ?? true)
+            $0.parent != nil && (showWorktrees || $0.path == revealing) && (openPaths?.contains($0.path) ?? true)
         }, by: \.parent)
         return projects.compactMap { root in
             guard root.parent == nil else { return nil }

@@ -44,13 +44,30 @@ extension Notification.Name {
 
 final class NativeTerminalView: AppTerminalView {
     var localTerminal = false
+    var agentRunning = false
+    private var pendingAgentPress: NSEvent?
+    private var selectingText = false
+    private var edgeTimer: Timer?
+    private var edgeDistance: CGFloat = 0
+    private var edge: Int = 0
+    private var drag: TerminalDrag?
+    private var copiedDrag: String?
+    private var dragCell: TerminalViewportCell?
+    private let dragHighlight = CAShapeLayer()
+    private var highlightedCells: Range<Int>?
     var images: [TerminalImages.Image] = []
     var atBottom = true
     var viewportText: (() -> String?)?
     private var consumedClick = false
 
     var viewport: TerminalGridMetrics? {
-        didSet { clearHover() }
+        didSet {
+            clearHover()
+            if oldValue?.columns != viewport?.columns || oldValue?.rows != viewport?.rows {
+                endLocalSelection()
+                clearDragCopy()
+            }
+        }
     }
     var projectPath: String?
     var workingDirectory: String?
@@ -193,6 +210,9 @@ final class NativeTerminalView: AppTerminalView {
     }
 
     override func viewWillMove(toWindow newWindow:NSWindow?) {
+        pendingAgentPress = nil
+        endLocalSelection()
+        clearDragCopy()
         clearHover()
         super.viewWillMove(toWindow:newWindow)
     }
@@ -204,6 +224,14 @@ final class NativeTerminalView: AppTerminalView {
 
     override func scrollWheel(with event:NSEvent) {
         clearHover()
+        if !selectingText { clearDragCopy() }
+        if selectingText, isMouseCaptured, event.scrollingDeltaY != 0,
+           prepareScroll(event.scrollingDeltaY > 0 ? 1 : -1),
+           performBindingAction("toggle_mouse_reporting") {
+            defer { _ = performBindingAction("toggle_mouse_reporting") }
+            super.scrollWheel(with:event)
+            return
+        }
         super.scrollWheel(with:event)
     }
 
@@ -222,8 +250,150 @@ final class NativeTerminalView: AppTerminalView {
         return true
     }
 
+    // Suspend mouse reporting on this surface only for the gesture. Synthesizing
+    // Shift here would extend an earlier selection instead of starting a new one.
+    private func beginLocalSelection() -> Bool {
+        guard performBindingAction("toggle_mouse_reporting") else { return false }
+        selectingText = true
+        return true
+    }
+
+    func endLocalSelection() {
+        stopEdgeScroll()
+        drag = nil
+        dragCell = nil
+        if copiedDrag == nil { clearDragCopy() }
+        guard selectingText else { return }
+        selectingText = false
+        _ = performBindingAction("toggle_mouse_reporting")
+    }
+
+    private func stopEdgeScroll() {
+        edgeTimer?.invalidate()
+        edgeTimer = nil
+    }
+
+    func clearDragCopy() {
+        copiedDrag = nil
+        highlightedCells = nil
+        dragHighlight.removeFromSuperlayer()
+    }
+
+    // Keep a single, stable highlight across full-screen agent redraws.
+    private func highlightDrag() {
+        guard let viewport, columns > 0, let cell = dragCell,
+              let cells = drag?.visibleCells(row:cell.row,column:cell.column,columns:columns) else {
+            highlightedCells = nil
+            dragHighlight.removeFromSuperlayer()
+            return
+        }
+        guard cells != highlightedCells || dragHighlight.frame != bounds else { return }
+        highlightedCells = cells
+        let scale = window?.backingScaleFactor ?? 1
+        let w = CGFloat(viewport.cellWidthPixels)/scale, h = CGFloat(viewport.cellHeightPixels)/scale
+        let path = CGMutablePath()
+        for row in cells.lowerBound/columns...(cells.upperBound-1)/columns {
+            let start = max(0,cells.lowerBound-row*columns)
+            let end = min(columns,cells.upperBound-row*columns)
+            path.addRect(CGRect(x:Renderer.paddingX+CGFloat(start)*w,
+                                y:bounds.height-Renderer.paddingY-CGFloat(row+1)*h,
+                                width:CGFloat(end-start)*w,height:h))
+        }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        dragHighlight.frame = bounds
+        dragHighlight.path = path
+        dragHighlight.fillColor = NSColor(red:0.55,green:0.68,blue:0.84,alpha:0.38).cgColor
+        if dragHighlight.superlayer == nil { layer?.addSublayer(dragHighlight) }
+        CATransaction.commit()
+    }
+
+    private func prepareScroll(_ direction:Int) -> Bool {
+        guard let screen = viewportText?() else { return false }
+        if drag == nil {
+            guard let cell = dragCell, let metrics = viewport, let selection = selectionRegion else { return false }
+            let anchor = direction > 0 ? selection.bottomRight : selection.topLeft
+            drag = TerminalDrag(screen:screen,row:anchor.row,column:anchor.column)
+            // End the native drag while reporting is still suspended. Otherwise
+            // each pointer movement recreates the selection erased by the wheel.
+            _ = sendMouseButton(state:GHOSTTY_MOUSE_RELEASE,button:GHOSTTY_MOUSE_LEFT)
+            _ = performBindingAction("clear_selection")
+            // Ghostty ignores wheel events outside the grid once the button is up.
+            let scale = window?.backingScaleFactor ?? 1
+            sendMousePos(x:Renderer.paddingX+(CGFloat(cell.column)+0.5)*CGFloat(metrics.cellWidthPixels)/scale,
+                         y:Renderer.paddingY+(CGFloat(cell.row)+0.5)*CGFloat(metrics.cellHeightPixels)/scale)
+        } else {
+            drag?.update(screen,upwards:edge > 0)
+        }
+        highlightDrag()
+        edge = direction
+        return true
+    }
+
+    private func trackEdge(_ event:NSEvent) {
+        let point = convert(event.locationInWindow,from:nil)
+        let direction = point.y >= bounds.maxY-12 ? 1 : point.y <= bounds.minY+12 ? -1 : 0
+        if direction == 0 { stopEdgeScroll(); return }
+        edgeDistance = max(0,point.y-bounds.maxY,bounds.minY-point.y)
+        if direction == edge, edgeTimer != nil { return }
+        stopEdgeScroll()
+        // Keep brief edge touches native until the first actual wheel step.
+        if drag != nil { _ = prepareScroll(direction) }
+        edge = direction
+        scheduleEdgeScroll(direction,since:ProcessInfo.processInfo.systemUptime)
+    }
+
+    private func scheduleEdgeScroll(_ direction:Int,since start:TimeInterval) {
+        let held = ProcessInfo.processInfo.systemUptime-start
+        let interval = TerminalDrag.scrollInterval(held:held,outside:edgeDistance)
+        let timer = Timer(timeInterval:interval,repeats:false) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, self.edgeTimer === timer else { return }
+                guard self.selectingText, self.window?.isKeyWindow == true,
+                      self.isMouseCaptured, self.agentRunning,
+                      let metrics = self.viewport else {
+                    self.endLocalSelection()
+                    return
+                }
+                guard NSEvent.pressedMouseButtons & 1 != 0 else {
+                    // mouseUp may already be queued. It still needs the original anchor.
+                    self.stopEdgeScroll()
+                    return
+                }
+                self.scheduleEdgeScroll(direction,since:start)
+                guard self.prepareScroll(direction) else { return }
+                // Let the agent handle one wheel step, keeping the left drag local.
+                guard self.performBindingAction("toggle_mouse_reporting") else { return }
+                self.sendMouseScroll(x:0,y:Double(direction)*Double(metrics.cellHeightPixels))
+                _ = self.performBindingAction("toggle_mouse_reporting")
+            }
+        }
+        edgeTimer = timer
+        RunLoop.main.add(timer,forMode:.common)
+    }
+
+    override func copySelectedTextToPasteboard() -> Bool {
+        guard let copiedDrag else { return super.copySelectedTextToPasteboard() }
+        let board = NSPasteboard.general
+        board.clearContents()
+        return board.setString(copiedDrag,forType:.string)
+    }
+
+    override func selectAll(_ sender:Any?) {
+        clearDragCopy()
+        super.selectAll(sender)
+    }
+
+    override func keyDown(with event:NSEvent) {
+        clearDragCopy()
+        super.keyDown(with:event)
+    }
+
     override func mouseDown(with event:NSEvent) {
+        clearDragCopy()
         clearHover()
+        pendingAgentPress = nil
+        endLocalSelection()
         pendingLink = nil
         consumedClick = false
         if let window, let cell = cell(at:event) {
@@ -246,15 +416,59 @@ final class NativeTerminalView: AppTerminalView {
                 return
             }
         }
+        if localTerminal, agentRunning, isMouseCaptured,
+           event.modifierFlags.isDisjoint(with:[.command,.control,.option,.shift]) {
+            window?.makeFirstResponder(self)
+            if event.clickCount >= 2, beginLocalSelection() {
+                if event.clickCount == 2 {
+                    // The first click went to the agent. Ghostty counts its own presses.
+                    super.mouseDown(with:event)
+                    super.mouseUp(with:event)
+                }
+                super.mouseDown(with:event)
+                return
+            }
+            // Wait for a drag so a plain click still reaches the agent exactly once.
+            pendingAgentPress = event
+            return
+        }
         super.mouseDown(with:event)
     }
 
     override func mouseDragged(with event:NSEvent) {
+        if let press = pendingAgentPress {
+            let start = press.locationInWindow, point = event.locationInWindow
+            guard hypot(start.x-point.x,start.y-point.y) >= 3 else { return }
+            pendingAgentPress = nil
+            _ = beginLocalSelection()
+            super.mouseDown(with:press)
+        }
         if pendingLink != nil { pendingLink = nil; consumedClick = true }
-        if !consumedClick { super.mouseDragged(with:event) }
+        if !consumedClick, drag == nil { super.mouseDragged(with:event) }
+        if selectingText {
+            dragCell = viewportCell(at:convert(event.locationInWindow,from:nil)) ?? dragCell
+            trackEdge(event)
+            if drag != nil { highlightDrag() }
+        }
     }
 
     override func mouseUp(with event:NSEvent) {
+        if selectingText {
+            dragCell = viewportCell(at:convert(event.locationInWindow,from:nil)) ?? dragCell
+            if drag != nil, let screen = viewportText?(), let cell = dragCell {
+                drag?.update(screen,upwards:edge > 0)
+                copiedDrag = drag?.text(row:cell.row,column:cell.column)
+            }
+            if drag == nil { super.mouseUp(with:event) }
+            else { highlightDrag() }
+            endLocalSelection()
+            if copiedDrag != nil { _ = copySelectedTextToPasteboard() }
+            return
+        }
+        if let press = pendingAgentPress {
+            pendingAgentPress = nil
+            super.mouseDown(with:press)
+        }
         if consumedClick { consumedClick = false; return }
         if let pendingLink {
             self.pendingLink = nil
@@ -288,6 +502,7 @@ final class NativeTerminalView: AppTerminalView {
 
 struct GhosttyPane: NSViewRepresentable {
     let selection: Model.Selection
+    let agentRunning: Bool
     let labels:[String:URL]
     let projectPath: String?
     @Binding var failure: String?
@@ -313,13 +528,14 @@ struct GhosttyPane: NSViewRepresentable {
     }
     func updateNSView(_ view:NativeTerminalView,context:Context) {
         let c = context.coordinator
+        view.agentRunning = agentRunning
         view.projectPath = projectPath
         view.codexLinks = labels
         c.activate = activate
         let focusChanged = c.active != active
         c.active = active
         if c.visible != visible {
-            if !visible { view.clearHover() }
+            if !visible { view.endLocalSelection(); view.clearDragCopy(); view.clearHover() }
             c.visible = visible
             view.setSurfaceVisible(visible)
         }

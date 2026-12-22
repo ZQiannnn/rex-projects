@@ -59,7 +59,7 @@ struct TerminalLink: Equatable {
         return URL(fileURLWithPath:directory+"/"+path,isDirectory:false).standardizedFileURL
     }
 
-    private static func width(_ text:Substring) -> Int {
+    static func width(_ text:Substring) -> Int {
         text.reduce(0) { sum, glyph in
             if glyph.isASCII { return sum + 1 }
             let cells = glyph.unicodeScalars.map { Int(wcwidth(wchar_t($0.value))) }.max() ?? 1

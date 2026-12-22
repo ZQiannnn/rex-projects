@@ -79,6 +79,7 @@ private struct StartRow: View {
 struct Start: View {
     @ObservedObject var m: Model
     @State private var query = ""
+    @State private var resultsPosition = ScrollPosition(edge:.top)
     @FocusState private var focused:Bool
     @State private var showAll = false
     @State private var expanded = Set<String>()
@@ -179,7 +180,9 @@ struct Start: View {
                             }
                         }
                     }.padding(.vertical,4)
-                }.scrollIndicators(.automatic).id(query)
+                }.scrollIndicators(.automatic)
+                    .scrollPosition($resultsPosition)
+                    .onChange(of:query) { _,_ in resultsPosition.scrollTo(edge:.top) }
             }.frame(maxWidth:700,maxHeight:650).padding(.horizontal,28).padding(.vertical,min(32,area.size.height*0.045))
                 .frame(maxWidth:.infinity,maxHeight:.infinity)
         }.background(RadialGradient(colors:[Ink.mint.opacity(0.055),.clear],center:.init(x:0.3,y:0),startRadius:0,endRadius:520))

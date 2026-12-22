@@ -78,13 +78,14 @@ private struct HostSection<Header: View, Rows: View>: View {
 
 struct Sidebar: View {
     @ObservedObject var m: Model
+    @AppStorage("showOnlyActiveProjects") private var activeOnly = false
     @AppStorage("showProjectWorktrees") private var showWorktrees = true
     @AppStorage("agentsView") private var agentsView = false
     @State private var query = ""
     @State private var agentQuery = ""
     @State private var locatedTab: String?
     @State private var hostSelection: String?
-    @State private var activeOnly = false
+    @State private var revealedWorktree: (host:String, path:String)?
     @State private var sectionHeights: [String: CGFloat] = [:]
     @State private var network = false
     @State private var editingHost:Rex.SavedHost?
@@ -158,7 +159,7 @@ struct Sidebar: View {
                     .dropDestination(for:URL.self) { urls,_ in
                         let dirs = urls.filter { $0.isFileURL && (try? $0.resourceValues(forKeys:[.isDirectoryKey]).isDirectory) == true }
                         m.change { c in dirs.forEach { c.add($0) } }
-                        if !dirs.isEmpty { agentsView = false; query = ""; activeOnly = false; m.scan() }
+                        if !dirs.isEmpty { agentsView = false; query = ""; m.scan() }
                         return !dirs.isEmpty
                     } isTargeted: { dropTarget = $0 }
                     if !agentsView {
@@ -220,13 +221,13 @@ struct Sidebar: View {
 
     private func reveal(_ entry:AgentEntry) {
         query = ""
-        activeOnly = false
+        revealedWorktree = nil
         hostSelection = m.allHosts.count > 1 ? entry.host : nil
         var keys = [entry.host]
         if let project = entry.project {
             keys.append(entry.host + "|" + project.path)
             if let parent = project.parent {
-                showWorktrees = true
+                if !showWorktrees { revealedWorktree = (entry.host, project.path) }
                 keys.append(entry.host + "|" + parent)
             }
         }
@@ -285,7 +286,7 @@ struct Sidebar: View {
                                 }
                             }
                         } else {
-                            VStack(alignment: .leading, spacing: 1) { searchResults }.padding(8)
+                            LazyVStack(alignment: .leading, spacing: 1) { searchResults }.padding(8)
                         }
                     }
                 }
@@ -293,9 +294,13 @@ struct Sidebar: View {
             .onChange(of: hosts) { _, updated in
                 if let hostSelection, !updated.contains(hostSelection) { self.hostSelection = nil }
                 sectionHeights = sectionHeights.filter { updated.contains($0.key) }
-                if updated.count < 2 { activeOnly = false; hostSelection = nil }
+                if updated.count < 2 { hostSelection = nil }
+                if let revealedWorktree, !updated.contains(revealedWorktree.host) { self.revealedWorktree = nil }
             }
+            .onChange(of: agentsView) { _, active in if active { revealedWorktree = nil } }
+            .onChange(of: showWorktrees) { _,_ in revealedWorktree = nil }
             .onChange(of: activeOnly) { _,_ in
+                revealedWorktree = nil
                 guard locatedTab == nil else { return }
                 hostSelection = nil
                 reader.scrollTo(HostAnchor(host: ""), anchor: .top)
@@ -345,6 +350,10 @@ struct Sidebar: View {
     }
 
     @ViewBuilder private func hostMenu(_ host: String) -> some View {
+        if host.isEmpty {
+            Button { m.add() } label: { Label(L("添加项目"),systemImage:"folder.badge.plus") }
+            Divider()
+        }
         if !m.connected.isEmpty {
             Button(L("只展开此主机")) { hostSelection = host; m.foldHosts(except: host) }
             Button(L("展开所有主机")) { m.expandHosts() }
@@ -402,7 +411,8 @@ struct Sidebar: View {
         let snapshot = m.snapshots[host]
         let connecting = m.isConnecting(host)
         let open = activeOnly ? Set(projects.filter { snapshot?.session($0)?.tabs?.isEmpty == false }.map(\.path)) : nil
-        let branches = ProjectBranch.tree(projects, showWorktrees: showWorktrees, openPaths: open)
+        let branches = ProjectBranch.tree(projects, showWorktrees: showWorktrees, openPaths: open,
+                                          revealing: revealedWorktree?.host == host ? revealedWorktree?.path : nil)
         let extra = (snapshot?.sessions ?? []).filter { s in
             (!activeOnly || s.tabs?.isEmpty == false) && !projects.contains { s.label.hasSuffix($0.suffix) }
         }
